@@ -86,3 +86,25 @@ def test_read_agents_uses_utf8():
         seen.update(k); return CompletedProcess([], 0, "[]", "")
     read_agents(run=run)
     assert seen["encoding"] == "utf-8" and seen["errors"] == "replace"
+
+
+def test_agents_state_mapping():
+    t = SessionTable()
+    t.apply_agents([{"sessionId": "a", "kind": "background", "state": "working"},
+                    {"sessionId": "b", "kind": "background", "state": "done"},
+                    {"sessionId": "c", "kind": "background", "state": "weird"}], now=1)
+    assert [t.get(x).status for x in "abc"] == ["busy", "idle", "idle"]
+
+
+def test_concurrent_hooks():
+    import threading
+    t = SessionTable(); errors = []
+    def work(i):
+        try:
+            for n in range(200):
+                t.apply_hook(HookEvent("UserPromptSubmit", f"s{(i + n) % 7}", "x", {}, float(n))); t.sessions(); t.stale(1, 1)
+        except Exception as e:
+            errors.append(e)
+    ts = [threading.Thread(target=work, args=(i,)) for i in range(6)]
+    [x.start() for x in ts]; [x.join() for x in ts]
+    assert errors == [] and len(t.sessions()) == 7

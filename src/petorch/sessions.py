@@ -1,5 +1,6 @@
 import json
 import subprocess
+import threading
 from dataclasses import dataclass
 from typing import Callable, Literal
 
@@ -8,6 +9,7 @@ Status = Literal["busy", "idle", "blocked", "waiting-approval", "failed", "done"
 _HOOK_STATUS = {"UserPromptSubmit": "busy", "PermissionRequest": "waiting-approval", "Stop": "idle",
                 "StopFailure": "failed", "SessionEnd": "done"}
 _HOOK_GRACE_S = 10
+_AGENT_STATE = {"working": "busy", "blocked": "blocked", "done": "idle", "busy": "busy", "idle": "idle"}
 
 
 @dataclass
@@ -59,60 +61,67 @@ def read_agents(run: Callable = subprocess.run) -> list[dict]:
 
 class SessionTable:
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self._rows: dict[str, Session] = {}
         self._polled: dict[str, str] = {}  # last status the poll reported, so hooks are not overwritten
         self._hook_at: dict[str, float] = {}
         self.last_error: str | None = None
 
     def apply_agents(self, entries: list[dict], now: float) -> None:
-        self.last_error = None
-        seen: set[str] = set()
-        winner: dict[str, str] = {}  # one status per session; interactive over background
-        for e in sorted(entries, key=lambda e: e.get("kind") == "interactive"):
-            sid = e["sessionId"]
-            seen.add(sid)
-            winner[sid] = "blocked" if e.get("state") == "blocked" else e.get("status") or e.get("state") or "idle"
-            row = self._rows.get(sid)
-            if row is None:
-                row = self._rows[sid] = Session(sid, "", "", e.get("kind", "unknown"), None, None, winner[sid], now)
-                self._polled[sid] = winner[sid]
-            row.name, row.cwd = e.get("name", row.name), e.get("cwd", row.cwd)
-            if e.get("kind") == "interactive":
-                row.kind, row.pid = "interactive", e.get("pid")
-            else:
-                row.bg_id = e.get("id")
-                if row.kind == "unknown":
-                    row.kind = e.get("kind", "background")
-        for sid, status in winner.items():
-            if self._polled.get(sid) != status:
-                self._rows[sid].status, self._rows[sid].last_event_at = status, now
-                self._polled[sid] = status
-        for sid in list(self._rows):
-            if sid not in seen and now - self._hook_at.get(sid, float("-inf")) > _HOOK_GRACE_S:
-                del self._rows[sid]
-                self._polled.pop(sid, None)
-                self._hook_at.pop(sid, None)
+        with self._lock:
+            self.last_error = None
+            seen: set[str] = set()
+            winner: dict[str, str] = {}  # one status per session; interactive over background
+            for e in sorted(entries, key=lambda e: e.get("kind") == "interactive"):
+                sid = e["sessionId"]
+                seen.add(sid)
+                winner[sid] = _AGENT_STATE.get("blocked" if e.get("state") == "blocked" else e.get("status") or e.get("state"), "idle")
+                row = self._rows.get(sid)
+                if row is None:
+                    row = self._rows[sid] = Session(sid, "", "", e.get("kind", "unknown"), None, None, winner[sid], now)
+                    self._polled[sid] = winner[sid]
+                row.name, row.cwd = e.get("name", row.name), e.get("cwd", row.cwd)
+                if e.get("kind") == "interactive":
+                    row.kind, row.pid = "interactive", e.get("pid")
+                else:
+                    row.bg_id = e.get("id")
+                    if row.kind == "unknown":
+                        row.kind = e.get("kind", "background")
+            for sid, status in winner.items():
+                if self._polled.get(sid) != status:
+                    self._rows[sid].status, self._rows[sid].last_event_at = status, now
+                    self._polled[sid] = status
+            for sid in list(self._rows):
+                if sid not in seen and now - self._hook_at.get(sid, float("-inf")) > _HOOK_GRACE_S:
+                    del self._rows[sid]
+                    self._polled.pop(sid, None)
+                    self._hook_at.pop(sid, None)
 
     def apply_error(self, message: str) -> None:
-        self.last_error = message
+        with self._lock:
+            self.last_error = message
 
     def apply_hook(self, ev: HookEvent) -> None:
-        status = _HOOK_STATUS.get(ev.event)
-        if ev.event == "Notification" and ev.payload.get("notification_type") == "permission_prompt":
-            status = "waiting-approval"
-        if status is None:
-            return
-        row = self._rows.get(ev.session_id)
-        if row is None:
-            row = self._rows[ev.session_id] = Session(ev.session_id, "", ev.cwd, "unknown", None, None, status, ev.received_at)
-        row.status, row.last_event_at = status, ev.received_at
-        self._hook_at[ev.session_id] = ev.received_at
+        with self._lock:
+            status = _HOOK_STATUS.get(ev.event)
+            if ev.event == "Notification" and ev.payload.get("notification_type") == "permission_prompt":
+                status = "waiting-approval"
+            if status is None:
+                return
+            row = self._rows.get(ev.session_id)
+            if row is None:
+                row = self._rows[ev.session_id] = Session(ev.session_id, "", ev.cwd, "unknown", None, None, status, ev.received_at)
+            row.status, row.last_event_at = status, ev.received_at
+            self._hook_at[ev.session_id] = ev.received_at
 
     def sessions(self) -> list[Session]:
-        return list(self._rows.values())
+        with self._lock:
+            return list(self._rows.values())
 
     def get(self, session_id: str) -> Session | None:
-        return self._rows.get(session_id)
+        with self._lock:
+            return self._rows.get(session_id)
 
     def stale(self, now: float, minutes: int) -> list[Session]:
-        return [s for s in self._rows.values() if s.status == "busy" and now - s.last_event_at > minutes * 60]
+        with self._lock:
+            return [s for s in self._rows.values() if s.status == "busy" and now - s.last_event_at > minutes * 60]
