@@ -38,8 +38,16 @@ class History:
         path = self._path(day)
         if not path.exists():
             return []
-        with path.open(encoding="utf-8") as f:
-            return [json.loads(line) for line in f if line.strip()]
+        rows = []
+        with path.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict):
+                    rows.append(row)
+        return rows
 
     def prune(self) -> int:
         cutoff = self.clock().date() - timedelta(days=self.days)
