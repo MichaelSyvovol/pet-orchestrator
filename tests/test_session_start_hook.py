@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 import io
 import time
 
@@ -28,3 +31,29 @@ def test_missing_token_file_makes_no_network_call(tmp_path, monkeypatch):
     import urllib.request
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("net")))
     assert main(stdin=io.StringIO('{"session_id":"s"}'), env={}, port=1, config_dir=tmp_path) == 0
+
+
+def test_json_list_stdin_exits_0_without_request(tmp_path, monkeypatch):
+    import http.client
+    (tmp_path / "hook-token").write_text("t", "utf-8")
+    monkeypatch.setattr(http.client.HTTPConnection, "request",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("net")))
+    assert main(stdin=io.StringIO("[1]"), env={}, port=1, config_dir=tmp_path) == 0
+
+
+def test_config_dir_matches_app_dirs(monkeypatch, tmp_path):
+    from petorch.config import app_dirs
+    env = {"APPDATA": str(tmp_path / "a"), "LOCALAPPDATA": str(tmp_path / "l")}
+    assert os.path.join(env["APPDATA"], "pet-orchestrator") == str(app_dirs(env).config_dir)
+
+
+def test_hook_startup_subprocess_fast_and_silent(tmp_path):
+    cfg = tmp_path / "pet-orchestrator"
+    cfg.mkdir()
+    (cfg / "hook-token").write_text("t", "utf-8")
+    (cfg / "settings.json").write_text('{"port": 1}', "utf-8")
+    env = {**os.environ, "APPDATA": str(tmp_path)}
+    start = time.perf_counter()
+    r = subprocess.run([sys.executable, "-m", "petorch.hooks.session_start"], input="{}", text=True,
+                       capture_output=True, env=env)
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == "" and time.perf_counter() - start < 0.5
