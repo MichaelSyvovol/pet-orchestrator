@@ -109,3 +109,25 @@ def hook_token(config_dir: Path) -> str:
     token = secrets.token_urlsafe(24)
     p.write_text(token, encoding="utf-8")
     return token
+
+
+def save_window_pos(path: Path, pos: tuple[int, int]) -> bool:
+    """Set only window_pos in the raw JSON; never overwrite a file we cannot parse."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raw = {}
+    except (OSError, ValueError):
+        return False
+    if not isinstance(raw, dict):
+        return False
+    raw["window_pos"] = list(pos)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        return False
+    return True

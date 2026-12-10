@@ -2,7 +2,6 @@ import logging
 import sys
 import threading
 import time
-from dataclasses import replace
 from datetime import datetime
 
 from PySide6.QtCore import QObject, QPoint, QTimer, Qt, Signal
@@ -12,12 +11,12 @@ from petorch import focus
 from petorch.approvals import ApprovalQueue
 from petorch.atlas import AnimationSet, AtlasError, load_atlas
 from petorch.broker import Broker
-from petorch.config import app_dirs, hook_token, load_settings, save_settings
+from petorch.config import app_dirs, hook_token, load_settings, save_window_pos
 from petorch.history import History
 from petorch.hotkey import register_hotkey
-from petorch.inbox import build_inbox_items
 from petorch.sessions import AgentsError, SessionTable, read_agents
 from petorch.state import aggregate
+from petorch.tracker import ACTIVE, InboxTracker
 from petorch.ui.bubble import Bubble
 from petorch.ui.inbox_panel import InboxPanel
 from petorch.ui.pet_window import PetWindow
@@ -41,10 +40,14 @@ class PetApp:
         s = self.settings
         self.table, self.approvals = SessionTable(), ApprovalQueue()
         self.history = History(dirs.data_dir, s.history_days)
-        self.history.prune()
-        self.finished: set[str] = set()
-        self.seen_skipped: set[str] = set()
-        self._prev: dict[str, str] = {}
+        self.errors: list[str] = []
+        try:
+            self.history.prune()
+        except OSError as e:
+            self.errors.append(f"history: {e}")
+        self.tracker = InboxTracker(s.stale_minutes)
+        self._moved_to: tuple[int, int] | None = None
+        self._down = False
         self._idle_since: datetime | None = datetime.now()
         self._polling = False
         self.bridge = _Bridge()
@@ -60,10 +63,14 @@ class PetApp:
             atlas_error = str(e)
         self.pet = PetWindow(SpriteView(animations, s.scale), s)
         self.pet.moved.connect(self._moved)
+        self.pet.relocated.connect(self._place_bubble)
         self.pet.clicked.connect(self.toggle_inbox)
         self.bubble = Bubble()
-        self.bubble.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.bubble.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+                                   | Qt.WindowDoesNotAcceptFocus)
         self.panel = InboxPanel()
+        for w in (self.bubble, self.panel):
+            w.setAttribute(Qt.WA_ShowWithoutActivating)
         self.panel.setWindowTitle("Pet Orchestrator")
         for w in (self.bubble, self.panel):
             w.decided.connect(self._decide)
@@ -73,20 +80,27 @@ class PetApp:
         self.tray.show_action.triggered.connect(self.pet.show)
         self.tray.quit_action.triggered.connect(self.quit)
         self.tray.show()
-        self.errors: list[str] = [atlas_error] if atlas_error else []
+        if atlas_error:
+            self.errors.append(atlas_error)
 
         self.approvals.on_change = self.bridge.changed.emit
-        self.broker = Broker(hook_token(dirs.config_dir), self.table, self.approvals, self.history,
-                             port=s.port, approval_timeout_s=s.approval_timeout_s,
-                             on_change=self.bridge.changed.emit)
+        self.broker: Broker | None = None
         try:
+            token = hook_token(dirs.config_dir)
+            if not token:  # empty token file: regenerate
+                (dirs.config_dir / "hook-token").unlink()
+                token = hook_token(dirs.config_dir)
+            self.broker = Broker(token, self.table, self.approvals, self.history, port=s.port,
+                                 approval_timeout_s=s.approval_timeout_s, on_change=self.bridge.changed.emit)
             self.broker.start()
-        except OSError as e:
+        except (OSError, ValueError) as e:
+            self.broker = None
             self.errors.append(f"broker not started (port {s.port}): {e}; approvals are off")
-        self.tray.set_error("; ".join(self.errors) or None)
-
         if not register_hotkey(s.hotkey, self.open_inbox):
-            log.warning("hotkey %s not registered", s.hotkey)
+            self.errors.append(f"hotkey {s.hotkey} not registered")
+        self.tray.set_error("; ".join(self.errors) or None)
+        qapp.aboutToQuit.connect(self.shutdown)
+
         self.timer = QTimer(interval=max(250, int(s.poll_seconds * 1000)))
         self.timer.timeout.connect(self.poll)
         self.timer.start()
@@ -119,32 +133,27 @@ class PetApp:
         self.refresh()
 
     # --- state to UI ---
-    def refresh(self) -> None:
-        now = time.time()
-        sessions = self.table.sessions()
-        live = {s.session_id: s.status for s in sessions}
-        for sid, status in live.items():
-            if status == "idle" and self._prev.get(sid) == "busy":
-                self.finished.add(sid)
-            elif status != "idle":
-                self.finished.discard(sid)
-        self._prev = live
-        self.finished &= live.keys()
-        pending = self.approvals.pending()
-        items = build_inbox_items(self.table, self.approvals, now, self.settings.stale_minutes,
-                                  self.finished, self.seen_skipped)
-        busy = any(st != "idle" for st in live.values())
-        if busy:
-            self._idle_since = None
-        elif self._idle_since is None:
-            self._idle_since = datetime.now()
-        state = aggregate(sessions, len(pending), len(self.finished), datetime.now(), self._idle_since)
-        self.pet.sprite.set_state(state)
-        self.pet.set_badge(len(pending))
-        self.bubble.show_items(items)
+    def _place_bubble(self) -> None:
         if self.bubble.isVisible():
             self.bubble.adjustSize()
             self.bubble.move(self.pet.x(), max(0, self.pet.y() - self.bubble.height()))
+
+    def refresh(self) -> None:
+        now = time.time()
+        sessions = self.table.sessions()
+        self.tracker.observe(sessions)
+        pending = self.approvals.pending()
+        items = self.tracker.items(self.table, self.approvals, now)
+        if any(s.status in ACTIVE for s in sessions):
+            self._idle_since = None
+        elif self._idle_since is None:
+            self._idle_since = datetime.now()
+        if self.pet._prev_state is None:  # not mid-drag
+            state = aggregate(sessions, len(pending), len(self.tracker.finished), datetime.now(), self._idle_since)
+            self.pet.sprite.set_state(state)
+        self.pet.set_badge(len(pending))
+        self.bubble.show_items(items)
+        self._place_bubble()
         self.panel.set_items(items)
         self.panel.set_sessions(sessions)
         err = [*self.errors, *([self.table.last_error] if self.table.last_error else [])]
@@ -152,12 +161,10 @@ class PetApp:
 
     def open_inbox(self) -> None:
         self.pet.show()
-        self.finished.clear()
-        self.seen_skipped.update(a.request_id for a in self.approvals.auto_skipped())
-        self.refresh()
+        self.refresh()  # items first, so finished and auto-skipped ones are shown ...
+        self.tracker.mark_seen(self.approvals)  # ... and only then counted as seen
         self.panel.show()
         self.panel.raise_()
-        self.panel.activateWindow()
 
     def toggle_inbox(self) -> None:
         self.panel.hide() if self.panel.isVisible() else self.open_inbox()
@@ -172,16 +179,20 @@ class PetApp:
             self.tray.showMessage("Pet Orchestrator", "Could not open that session.")
 
     def _moved(self, pos: QPoint) -> None:
-        self.settings = replace(self.settings, window_pos=(pos.x(), pos.y()))
+        self._moved_to = (pos.x(), pos.y())
 
     def quit(self) -> None:
-        self.broker.stop()  # releases held requests as 503 so Claude shows its own prompt
-        try:
-            save_settings(self.settings, self.config_path)
-        except OSError as e:
-            log.error("could not save settings: %s", e)
-        self.tray.hide()
         self.qapp.quit()
+
+    def shutdown(self) -> None:
+        if self._down:
+            return
+        self._down = True
+        if self.broker:
+            self.broker.stop()  # releases held requests as 503 so Claude shows its own prompt
+        if self._moved_to and not save_window_pos(self.config_path, self._moved_to):
+            log.error("could not save window position to %s", self.config_path)
+        self.tray.hide()
 
 
 def main() -> int:

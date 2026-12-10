@@ -80,12 +80,17 @@ class Bubble(QWidget):
         super().__init__(parent)
         self._clock = clock
         self._view: ItemView | None = None
+        self._key = None
         self._lay = QVBoxLayout(self)
         self._more = plain_label()
         self._lay.addWidget(self._more)
         self.hide()
 
     def show_items(self, items: list[InboxItem]) -> None:
+        key = (tuple(items), int(self._clock() // 60))  # ages refresh per minute; same items keep the view
+        if key == self._key:
+            return
+        self._key = key
         if self._view:
             self._lay.removeWidget(self._view)
             self._view.deleteLater()

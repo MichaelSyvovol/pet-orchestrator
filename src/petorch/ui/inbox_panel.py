@@ -1,4 +1,5 @@
 import time
+from dataclasses import replace
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QTabWidget, QVBoxLayout, QWidget
@@ -42,6 +43,7 @@ class InboxPanel(QWidget):
         self._clock = clock
         self._item_rows: list[ItemView] = []
         self._session_rows: list[SessionRow] = []
+        self._item_key = self._session_key = None
         self._inbox, self._sessions = QWidget(), QWidget()
         QVBoxLayout(self._inbox)
         QVBoxLayout(self._sessions)
@@ -59,6 +61,10 @@ class InboxPanel(QWidget):
         rows.clear()
 
     def set_items(self, items: list[InboxItem]) -> None:
+        key = (tuple(items), int(self._clock() // 60))
+        if key == self._item_key:
+            return
+        self._item_key = key
         self._clear(self._inbox, self._item_rows)
         for item in order(items):
             row = ItemView(item, self._clock)
@@ -68,6 +74,10 @@ class InboxPanel(QWidget):
             self._item_rows.append(row)
 
     def set_sessions(self, sessions: list[Session]) -> None:
+        key = (tuple(replace(s) for s in sessions), int(self._clock() // 60))
+        if key == self._session_key:
+            return
+        self._session_key = key
         self._clear(self._sessions, self._session_rows)
         for s in sessions:
             row = SessionRow(s, self._clock)

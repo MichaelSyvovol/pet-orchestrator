@@ -109,6 +109,14 @@ class ApprovalQueue:
         with self._cond:
             return [a for a in self._items.values() if a.decided_by == "timeout"]
 
+    def prune_resolved(self, max_age_s: float = 3600) -> set[str]:
+        now = self._clock()
+        with self._cond:
+            old = {rid for rid, a in self._items.items() if a.decided_by is not None and now - a.created_at > max_age_s}
+            for rid in old:
+                del self._items[rid]
+        return old
+
     def resolve_session(self, session_id: str) -> list[Approval]:
         with self._cond:
             out = [a for a in self._items.values() if a.session_id == session_id and a.decided_by is None]

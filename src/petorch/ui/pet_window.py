@@ -8,6 +8,7 @@ from petorch.ui.sprite import SpriteView
 class PetWindow(QWidget):
     moved = Signal(QPoint)
     clicked = Signal()
+    relocated = Signal()
 
     def __init__(self, sprite: SpriteView, settings: Settings):
         super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
@@ -23,6 +24,10 @@ class PetWindow(QWidget):
         if settings.window_pos:
             self.move(*settings.window_pos)
         sprite.frame_changed.connect(self._sync_mask)
+
+    def moveEvent(self, e) -> None:
+        super().moveEvent(e)
+        self.relocated.emit()
 
     def _sync_mask(self) -> None:
         if not self.sprite.mask().isEmpty():
