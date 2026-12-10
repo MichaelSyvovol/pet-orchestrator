@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QTabWidget, QVBo
 
 from petorch.inbox import InboxItem, order
 from petorch.sessions import Session
-from petorch.ui.bubble import ItemView, age_text, dot_label, plain_label
+from petorch.ui.bubble import GUARD_MS, ItemView, age_text, dot_label, plain_label
 
 _STATUS_DOT = {"busy": "#3070d0", "idle": "#888888", "blocked": "#d03030",
                "waiting-approval": "#e0a000", "failed": "#d03030", "done": "#30a050"}
@@ -38,9 +38,10 @@ class InboxPanel(QWidget):
     decided = Signal(str, str)
     open_session = Signal(str)
 
-    def __init__(self, clock=time.time, parent=None):
+    def __init__(self, clock=time.time, guard_ms: int = GUARD_MS, parent=None):
         super().__init__(parent)
         self._clock = clock
+        self._guard_ms = guard_ms
         self._item_rows: list[ItemView] = []
         self._session_rows: list[SessionRow] = []
         self._item_key = self._session_key = None
@@ -64,6 +65,7 @@ class InboxPanel(QWidget):
         key = (tuple(items), int(self._clock() // 60))
         if key == self._item_key:
             return
+        changed = self._item_key is None or key[0] != self._item_key[0]
         self._item_key = key
         self._clear(self._inbox, self._item_rows)
         for item in order(items):
@@ -72,6 +74,8 @@ class InboxPanel(QWidget):
             row.open_session.connect(self.open_session)
             self._inbox.layout().addWidget(row)
             self._item_rows.append(row)
+            if changed:
+                row.hold_buttons(self._guard_ms)
 
     def set_sessions(self, sessions: list[Session]) -> None:
         key = (tuple(replace(s) for s in sessions), int(self._clock() // 60))
@@ -97,6 +101,9 @@ class InboxPanel(QWidget):
     def session_texts(self, i: int) -> tuple[str, str]:
         r = self._session_rows[i]
         return r.name.text(), r.cwd.text()
+
+    def accept_button(self, i: int) -> QPushButton:
+        return self._item_rows[i].accept
 
     def skip_button(self, i: int) -> QPushButton:
         return self._item_rows[i].skip

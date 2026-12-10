@@ -1,11 +1,12 @@
 import time
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from petorch.inbox import InboxItem, order
 
 DETAIL_MAX = 120
+GUARD_MS = 400
 _DOT = {"approval": "#e0a000", "blocked": "#e0a000", "auto-skipped": "#888888", "failed": "#d03030",
         "stale": "#a06020", "finished": "#30a050"}
 
@@ -42,6 +43,7 @@ class ItemView(QFrame):
     def __init__(self, item: InboxItem, clock=time.time, parent=None):
         super().__init__(parent)
         self._item = item
+        self._done = False
         lay = QHBoxLayout(self)
         lay.addWidget(dot_label(_DOT.get(item.kind, "#888888")), 0, Qt.AlignTop)
         col = QVBoxLayout()
@@ -59,9 +61,22 @@ class ItemView(QFrame):
             lay.addWidget(self.accept, 0, Qt.AlignTop)
             lay.addWidget(self.skip, 0, Qt.AlignTop)
 
+    def _set_buttons(self, enabled: bool) -> None:
+        self.accept.setEnabled(enabled)
+        self.skip.setEnabled(enabled)
+
+    def hold_buttons(self, ms: int) -> None:
+        if self.accept and ms > 0:
+            self._set_buttons(False)
+            QTimer.singleShot(ms, self, self._release)
+
+    def _release(self) -> None:
+        if not self._done:
+            self._set_buttons(True)
+
     def _decide(self, decision: str) -> None:
-        self.accept.setEnabled(False)
-        self.skip.setEnabled(False)
+        self._done = True
+        self._set_buttons(False)
         self.decided.emit(self._item.request_id, decision)
 
     def click_body(self) -> None:
@@ -76,9 +91,10 @@ class Bubble(QWidget):
     decided = Signal(str, str)
     open_session = Signal(str)
 
-    def __init__(self, clock=time.time, parent=None):
+    def __init__(self, clock=time.time, guard_ms: int = GUARD_MS, parent=None):
         super().__init__(parent)
         self._clock = clock
+        self._guard_ms = guard_ms
         self._view: ItemView | None = None
         self._key = None
         self._lay = QVBoxLayout(self)
@@ -86,24 +102,33 @@ class Bubble(QWidget):
         self._lay.addWidget(self._more)
         self.hide()
 
-    def show_items(self, items: list[InboxItem]) -> None:
-        key = (tuple(items), int(self._clock() // 60))  # ages refresh per minute; same items keep the view
-        if key == self._key:
-            return
-        self._key = key
+    def _drop_view(self) -> None:
         if self._view:
             self._lay.removeWidget(self._view)
             self._view.deleteLater()
             self._view = None
+
+    def show_items(self, items: list[InboxItem]) -> None:
         if not items:
+            self._drop_view()
+            self._key = None
             self._more.setText("")
             self.hide()
             return
-        top = order(items)[0]
-        self._view = ItemView(top, self._clock)
-        self._view.decided.connect(self.decided)
-        self._view.open_session.connect(self.open_session)
-        self._lay.insertWidget(0, self._view)
+        shown = self._view._item if self._view else None
+        pinned = shown.request_id if shown and shown.kind == "approval" else None
+        top = next((i for i in items if pinned and i.kind == "approval" and i.request_id == pinned), None) \
+            or order(items)[0]
+        key = (top, int(self._clock() // 60))
+        if key != self._key:
+            self._key = key
+            self._drop_view()
+            self._view = ItemView(top, self._clock)
+            self._view.decided.connect(self.decided)
+            self._view.open_session.connect(self.open_session)
+            self._lay.insertWidget(0, self._view)
+            if top.request_id != pinned:
+                self._view.hold_buttons(self._guard_ms)
         n = len(items) - 1
         self._more.setText(f"+{n} more" if n else "")
         self._more.setVisible(bool(n))

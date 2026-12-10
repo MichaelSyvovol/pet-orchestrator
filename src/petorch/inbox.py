@@ -19,7 +19,7 @@ class InboxItem:
 
 
 def order(items: list[InboxItem]) -> list[InboxItem]:
-    return sorted(items, key=lambda i: (_RANK[i.kind], -i.created_at))
+    return sorted(items, key=lambda i: (_RANK[i.kind], i.created_at if i.kind == "approval" else -i.created_at))
 
 
 def build_inbox_items(table: SessionTable, approvals: ApprovalQueue, now: float, stale_minutes: int = 15,

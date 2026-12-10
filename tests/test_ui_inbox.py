@@ -1,5 +1,6 @@
 from petorch.inbox import InboxItem
 from petorch.sessions import Session
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel
 
 from petorch.ui.bubble import Bubble, age_text
@@ -12,13 +13,13 @@ def test_bubble_shows_top_and_count(app):
 
 
 def test_bubble_accept_emits(app):
-    b = Bubble(); b.show_items([InboxItem("approval", "b", "t", "", 1, "r1")])
+    b = Bubble(guard_ms=0); b.show_items([InboxItem("approval", "b", "t", "", 1, "r1")])
     seen = []; b.decided.connect(lambda rid, d: seen.append((rid, d))); b.accept_button().click()
     assert seen == [("r1", "accept")]
 
 
 def test_bubble_skip_emits(app):
-    b = Bubble(); b.show_items([InboxItem("approval", "b", "t", "", 1, "r1")])
+    b = Bubble(guard_ms=0); b.show_items([InboxItem("approval", "b", "t", "", 1, "r1")])
     seen = []; b.decided.connect(lambda rid, d: seen.append((rid, d))); b.skip_button().click()
     assert seen == [("r1", "skip")]
 
@@ -38,7 +39,7 @@ def test_bubble_empty_hides(app):
 
 
 def test_double_click_emits_once(app):
-    b = Bubble(); b.show_items([InboxItem("approval", "b", "t", "", 1, "r1")])
+    b = Bubble(guard_ms=0); b.show_items([InboxItem("approval", "b", "t", "", 1, "r1")])
     seen = []; b.decided.connect(lambda rid, d: seen.append((rid, d)))
     btn = b.accept_button(); btn.click(); btn.click(); b.skip_button().click()
     assert seen == [("r1", "accept")]
@@ -94,7 +95,7 @@ def test_html_not_rendered(app):
 
 
 def test_inbox_row_click_and_buttons(app):
-    p = InboxPanel(); p.set_items([InboxItem("approval", "a", "t", "", 1, "r1")])
+    p = InboxPanel(guard_ms=0); p.set_items([InboxItem("approval", "a", "t", "", 1, "r1")])
     seen = []; p.open_session.connect(seen.append); p.click_item_row(0)
     assert seen == ["a"]
     d = []; p.decided.connect(lambda r, x: d.append((r, x))); p.skip_button(0).click()
@@ -105,3 +106,42 @@ def test_click_session_row_emits(app):
     p = InboxPanel(); p.set_sessions([Session("s1", "n", "c", "background", None, "b1", "idle", 0.0)])
     seen = []; p.open_session.connect(seen.append); p.click_session_row(0)
     assert seen == ["s1"]
+
+
+def test_new_approval_does_not_replace_pinned_bubble(app):
+    a = InboxItem("approval", "s1", "rm -rf build", "", 10.0, "r1")
+    b = Bubble(clock=lambda: 100.0, guard_ms=0); b.show_items([a]); v = b._view
+    b.show_items([a, InboxItem("approval", "s2", "git push", "", 5.0, "r2")])
+    assert b._view is v and b.title_text() == "rm -rf build" and b.more_text() == "+1 more"
+    b.show_items([InboxItem("approval", "s2", "git push", "", 5.0, "r2")])
+    assert b.title_text() == "git push"
+
+
+def test_panel_orders_approvals_oldest_first(app):
+    p = InboxPanel(guard_ms=0)
+    p.set_items([InboxItem("approval", "a", "second", "", 2.0, "r2"), InboxItem("approval", "b", "first", "", 1.0, "r1"),
+                 InboxItem("approval", "c", "third", "", 3.0, "r3")])
+    assert [p.row_text(i) for i in range(3)] == ["first", "second", "third"]
+
+
+def test_buttons_held_after_rows_change(app):
+    a = InboxItem("approval", "s1", "t", "", 1.0, "r1")
+    p = InboxPanel(clock=lambda: 100.0); p.set_items([a])
+    assert not p.accept_button(0).isEnabled() and not p.skip_button(0).isEnabled()
+    QTest.qWait(450)
+    assert p.accept_button(0).isEnabled()
+    p.set_items([a]); assert p.accept_button(0).isEnabled()
+    p.set_items([a, InboxItem("failed", "s2", "f", "", 2.0)])
+    assert not p.accept_button(0).isEnabled()
+    b = Bubble(clock=lambda: 100.0); b.show_items([a])
+    assert not b.accept_button().isEnabled()
+    QTest.qWait(450)
+    assert b.accept_button().isEnabled()
+
+
+def test_decided_row_stays_disabled_after_hold(app):
+    p = InboxPanel(clock=lambda: 100.0, guard_ms=50)
+    p.set_items([InboxItem("approval", "s1", "t", "", 1.0, "r1")])
+    QTest.qWait(80); p.skip_button(0).click()
+    p._item_rows[0].hold_buttons(10); QTest.qWait(40)
+    assert not p.accept_button(0).isEnabled()
