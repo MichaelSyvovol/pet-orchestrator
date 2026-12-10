@@ -62,6 +62,14 @@ def test_tray_error_tooltip(app):
     assert "hotkey refused" not in t.toolTip()
 
 
+def test_tray_extra_actions(app):
+    t = Tray()
+    acts = {a.text(): a for a in t.menu.actions() if not a.isSeparator()}
+    assert {"Quiet mode", "Cost today", "History…", "Start with Windows"} <= set(acts)
+    assert acts["Quiet mode"].isCheckable() and acts["Start with Windows"].isCheckable()
+    assert list(acts)[-1] == "Quit"
+
+
 def test_parse_hotkey():
     assert parse_hotkey("Alt+Win+C") == (0x0001 | 0x0008, ord("C"))
     with pytest.raises(ValueError):
