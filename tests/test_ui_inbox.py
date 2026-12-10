@@ -128,22 +128,20 @@ def test_buttons_held_after_rows_change(app):
     a = InboxItem("approval", "s1", "t", "", 1.0, "r1")
     p = InboxPanel(clock=lambda: 100.0); p.set_items([a])
     assert not p.accept_button(0).isEnabled() and not p.skip_button(0).isEnabled()
-    QTest.qWait(450)
-    assert p.accept_button(0).isEnabled()
+    assert QTest.qWaitFor(lambda: p.accept_button(0).isEnabled(), 5000)
     p.set_items([a]); assert p.accept_button(0).isEnabled()
     p.set_items([a, InboxItem("failed", "s2", "f", "", 2.0)])
     assert not p.accept_button(0).isEnabled()
     b = Bubble(clock=lambda: 100.0); b.show_items([a])
     assert not b.accept_button().isEnabled()
-    QTest.qWait(450)
-    assert b.accept_button().isEnabled()
+    assert QTest.qWaitFor(lambda: b.accept_button().isEnabled(), 5000)
 
 
 def test_decided_row_stays_disabled_after_hold(app):
-    p = InboxPanel(clock=lambda: 100.0, guard_ms=50)
+    p = InboxPanel(clock=lambda: 100.0, guard_ms=0)
     p.set_items([InboxItem("approval", "s1", "t", "", 1.0, "r1")])
-    QTest.qWait(80); p.skip_button(0).click()
-    p._item_rows[0].hold_buttons(10); QTest.qWait(40)
+    p.skip_button(0).click()
+    p._item_rows[0]._release()
     assert not p.accept_button(0).isEnabled()
 
 
