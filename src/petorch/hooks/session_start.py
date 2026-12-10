@@ -27,7 +27,7 @@ def main(stdin=None, env=os.environ, port=None, config_dir=None) -> int:
             except (OSError, ValueError, AttributeError):
                 pass
             port = port if type(port) is int else 47823  # same default as config.Settings.port
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.1)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.03)
         conn.request("POST", f"/h/{token}/SessionStart", json.dumps(body).encode("utf-8"),
                      {"Content-Type": "application/json"})
         conn.getresponse().read()
