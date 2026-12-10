@@ -10,15 +10,16 @@ class DropRefused(ValueError):
     pass
 
 
-def drop_cwd(path: Path, root: Path | None = None, blocked: PurePath | None = None) -> Path:
+def drop_cwd(path: Path, root: Path | None = None, blocked: PurePath | None = None, realpath=None) -> Path:
     if blocked is not None:
         blocked = PureWindowsPath(blocked)
+    kw = {} if realpath is None else {"realpath": realpath}
     try:
         try:
-            return resolve_cwd(str(path), root, blocked)
+            return resolve_cwd(str(path), root, blocked, **kw)
         except Refused as e:
             if str(e) == MISSING and path.is_file():
-                return resolve_cwd(str(path.parent), root, blocked)
+                return resolve_cwd(str(path.parent), root, blocked, **kw)
             raise
     except Refused as e:
         raise DropRefused(str(e)) from e

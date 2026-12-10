@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,7 @@ def test_refusals(tmp_path):
         drop_cwd(blocked / "secret", root, blocked)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="mklink /J is Windows only")
 def test_junction_into_blocked_refused(tmp_path):
     root, blocked = _dirs(tmp_path)
     subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "link"), str(blocked / "secret")], check=True, capture_output=True)
@@ -42,12 +44,15 @@ def test_junction_into_blocked_refused(tmp_path):
         drop_cwd(root / "link", root, blocked)
 
 
-def test_blocked_prefix_refused_without_touching_disk(tmp_path, monkeypatch):
-    monkeypatch.setattr(os.path, "realpath", lambda p: pytest.fail("touched the filesystem"))
+def test_blocked_prefix_refused_without_touching_disk(tmp_path):
+    def boom(p):
+        raise AssertionError("touched the filesystem")
+
     with pytest.raises(DropRefused, match="off limits"):
-        drop_cwd(Path(r"C:\WORK\a"), tmp_path, Path(r"C:\work"))
+        drop_cwd(Path(r"C:\WORK\a"), tmp_path, Path(r"C:\work"), realpath=boom)
 
 
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def test_drop_filter(app, tmp_path):
     w, got = QWidget(), []
     f = DropFilter(w)
@@ -63,3 +68,5 @@ def test_drop_filter(app, tmp_path):
     e2 = QDragEnterEvent(QPoint(1, 1), Qt.CopyAction, web, Qt.LeftButton, Qt.NoModifier)
     QApplication.sendEvent(w, e2)
     assert not e2.isAccepted()
+    QApplication.sendEvent(w, QDropEvent(QPointF(1, 1), Qt.CopyAction, web, Qt.LeftButton, Qt.NoModifier))
+    assert got == [tmp_path]
