@@ -95,6 +95,23 @@ def focus_pid(pid: int) -> bool:
         return False
 
 
+def _rect(hwnd: int) -> tuple[int, int, int, int] | None:
+    r = wintypes.RECT()
+    if not ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r)):
+        return None
+    return (r.left, r.top, r.right, r.bottom)
+
+
+def window_rect(pid: int) -> tuple[int, int, int, int] | None:
+    try:
+        wins = _windows()
+        owner = find_window_owner(pid, _parents(), set(wins))
+        return None if owner is None else _rect(wins[owner])
+    except Exception as e:
+        log.warning("window_rect(%s) failed: %r", pid, e)
+        return None
+
+
 _BG_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 

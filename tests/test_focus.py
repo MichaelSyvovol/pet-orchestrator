@@ -73,3 +73,13 @@ def test_focus_pid_failure_is_logged(monkeypatch, caplog):
     monkeypatch.setattr(focus, "_windows", boom)
     assert focus.focus_pid(1) is False
     assert any(rec.levelname == "WARNING" and rec.name == "petorch.focus" for rec in caplog.records)
+
+
+def test_window_rect(monkeypatch):
+    monkeypatch.setattr(focus, "_windows", lambda: {100: 0xABC})
+    monkeypatch.setattr(focus, "_parents", lambda: {300: 100})
+    monkeypatch.setattr(focus, "_rect", lambda hwnd: (1, 2, 3, 4) if hwnd == 0xABC else None)
+    assert focus.window_rect(300) == (1, 2, 3, 4)
+    assert focus.window_rect(999) is None
+    monkeypatch.setattr(focus, "_windows", lambda: 1 / 0)
+    assert focus.window_rect(300) is None
