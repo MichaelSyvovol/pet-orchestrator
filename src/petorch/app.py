@@ -349,7 +349,8 @@ class PetApp:
         title, detail = f"Cost passed ${threshold:.2f}", f"Today's estimate ${total:.2f} (list price)"
         self._cost_day = date.today()
         self.cost_item = InboxItem("cost", "", title, detail, time.time())
-        self.tray.showMessage("Pet Orchestrator", f"{title}\n{detail}")
+        if not self.quiet:
+            self.tray.showMessage("Pet Orchestrator", f"{title}\n{detail}")
         self.refresh()
 
     def current_items(self) -> list[InboxItem]:

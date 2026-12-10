@@ -209,3 +209,17 @@ def test_cost_warning_reaches_inbox_and_telegram(pet_app, monkeypatch, app):
     pet_app.check_cost()
     assert wait_until(lambda: (app.processEvents(), any(i.kind == "cost" for i in pet_app.current_items()))[1])
     assert wait_until(lambda: any("Today's estimated cost $12.00 passed your $7.50 warning" in t for t in pet_app.sent_texts))
+
+
+def test_cost_warning_in_quiet_mode_only_sets_inbox_item(pet_app, monkeypatch, app):
+    shown = []
+    monkeypatch.setattr(pet_app.tray, "showMessage", lambda *a: shown.append(a))
+    monkeypatch.setattr(costs, "today_total_usd", lambda: 12.0)
+    app.processEvents()
+    pet_app.set_quiet(True)
+    pet_app.check_cost()
+    assert wait_until(lambda: (app.processEvents(), pet_app.cost_item is not None)[1])
+    assert wait_until(lambda: not pet_app._cost_checking)
+    app.processEvents()
+    assert any(i.kind == "cost" for i in pet_app.current_items())
+    assert shown == [] and not any("estimated cost" in t for t in pet_app.sent_texts)
