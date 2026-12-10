@@ -68,10 +68,6 @@ def test_parse_hotkey():
         parse_hotkey("C")
 
 
-def _opaque(img):
-    return any(img.pixelColor(x, y).alpha() for x in range(img.width()) for y in range(img.height()))
-
-
 @pytest.mark.parametrize("garbage", [False, True])
 def test_bad_sheet_shows_placeholder(app, tmp_path, garbage):
     sheet = tmp_path / "s.png"
@@ -80,7 +76,11 @@ def test_bad_sheet_shows_placeholder(app, tmp_path, garbage):
     atlas = Atlas(sheet, 8, 192, 208, {"idle": Row("idle", 0, 6)})
     v = SpriteView(AnimationSet(atlas), 0.5)
     v.set_state("running")
-    assert _opaque(v.grab().toImage())
+    img = v.grab().toImage()
+    c = img.pixelColor(img.width() // 2, img.height() // 2)
+    assert (c.red(), c.green(), c.blue()) == (128, 128, 128)
+    k = img.pixelColor(1, 1)
+    assert (k.red(), k.green(), k.blue()) != (128, 128, 128)
 
 
 def test_missing_row_falls_back(app, animations):
