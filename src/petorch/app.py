@@ -55,6 +55,7 @@ ORCH_NAMES = ("orchestrator", "orchestrator-tg")
 COST_REFRESH_MS = 300_000
 NEED_COST = "Set a daily cost warning first"
 NO_BROKER = "Chat is off: the pet's broker did not start"
+TG_START_S = 120
 chat_runner = popen_runner
 tg_launch = tg_launcher.launch
 
@@ -81,6 +82,7 @@ class _Bridge(QObject):
     costs_done = Signal()
     chat_text = Signal(str)
     chat_done = Signal(object)
+    undecided = Signal(str, str)
 
 
 def load_animations(s: Settings) -> tuple[AnimationSet | None, list[str]]:
@@ -128,6 +130,7 @@ class PetApp:
         self.bridge.costs_done.connect(self._costs_done, Qt.QueuedConnection)
         self.bridge.chat_text.connect(self._chat_text, Qt.QueuedConnection)
         self.bridge.chat_done.connect(self._chat_done, Qt.QueuedConnection)
+        self.bridge.undecided.connect(self._undecided, Qt.QueuedConnection)
         self._orch_ids: set[str] = set()
         self._digest_due = False
         self._items: list[InboxItem] = []
@@ -136,6 +139,8 @@ class PetApp:
         self._need_cost = False
         self._chat_shown = (False, 0)
         self._tg_auto = s.telegram_inbound
+        self._tg_asking = False
+        self._tg_since: float | None = None
 
         animations, atlas_errors = load_animations(s)
         self.animations = animations
@@ -350,6 +355,8 @@ class PetApp:
         self.chat_panel.append_reply(chunk)
 
     def _chat_done(self, res: TurnResult) -> None:
+        if self._down:
+            return
         self.chat_panel.end_reply(res.error)
         self.chat_panel.set_badge(res.model or self.settings.orchestrator_model, self.chat.fallback_active)
         for sid in self.chat.session_ids():
@@ -359,13 +366,27 @@ class PetApp:
         self._sync_chat(force=True)
         self.refresh()
 
+    def _tg_pending(self) -> bool:
+        return self._tg_asking or (self._tg_since is not None and time.monotonic() - self._tg_since < TG_START_S)
+
     def _ask_telegram(self) -> None:
-        if QMessageBox.question(None, "Pet Orchestrator", tg_launcher.TAKEOVER_WARNING) == QMessageBox.Yes:
-            self._launch_telegram()
+        if self._tg_pending():
+            return
+        self._tg_asking = True
+        self.tray.set_telegram(False, starting=True)
+        try:
+            if QMessageBox.question(None, "Pet Orchestrator", tg_launcher.TAKEOVER_WARNING) == QMessageBox.Yes:
+                self._launch_telegram()
+        finally:
+            self._tg_asking = False
+        self.refresh()
 
     def _launch_telegram(self) -> None:
         if self.broker is None or not tg_launch(self.settings.orchestrator_model, token=self.broker.telegram_token):
+            self._tg_since = None
             self._show_notice(["Could not start the Telegram chat"])
+        else:
+            self._tg_since = time.monotonic()
 
     def _on_hook(self, ev: HookEvent) -> None:
         if self.detector.observe(ev):
@@ -489,7 +510,10 @@ class PetApp:
         self.pet.sprite.set_tag(", ".join(t for t, on in (("Paused", paused), ("Opus", self.chat.fallback_active))
                                           if on) or None)
         self.chat_panel.roll_day(date.today())
-        self.tray.set_telegram(tg_launcher.is_running(sessions))
+        tg_running = tg_launcher.is_running(sessions)
+        if tg_running:
+            self._tg_since = None
+        self.tray.set_telegram(tg_running, self._tg_pending())
         self._sync_chat()
         err = [*(["Paused"] if paused else []), *self.errors,
                *([self.table.last_error] if self.table.last_error else [])]
@@ -563,8 +587,18 @@ class PetApp:
         def work() -> None:
             if self.dispatcher.decide_overcap(request_id, decision, "pet"):
                 self.bridge.changed.emit()
+            else:
+                self.bridge.undecided.emit(request_id, decision)
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _undecided(self, request_id: str, decision: str) -> None:
+        if self._down:
+            return
+        self._show_notice([f"Could not {decision} #{request_id}: paused or already answered"])
+        self.bubble.rebuild()
+        self.panel.rebuild()
+        self.refresh()
 
     def _cancel(self, launch_id: str) -> None:
         self.dispatcher.cancel(launch_id, "pet")

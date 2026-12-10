@@ -81,7 +81,7 @@ class ItemView(QFrame):
             buttons.addWidget(self.skip)
         elif item.kind == "dispatched":
             self.cancel = QPushButton("Cancel")
-            self.cancel.clicked.connect(lambda: self.cancelled.emit(item.request_id))
+            self.cancel.clicked.connect(self._cancel)
             buttons.addWidget(self.cancel)
         elif item.session_id:
             self.open = QPushButton("Open")
@@ -92,11 +92,12 @@ class ItemView(QFrame):
                 b.setFocusPolicy(Qt.NoFocus)
 
     def _set_buttons(self, enabled: bool) -> None:
-        self.accept.setEnabled(enabled)
-        self.skip.setEnabled(enabled)
+        for b in (self.accept, self.skip, self.cancel):
+            if b:
+                b.setEnabled(enabled)
 
     def hold_buttons(self, ms: int) -> None:
-        if self.accept and ms > 0:
+        if (self.accept or self.cancel) and ms > 0:
             self._set_buttons(False)
             QTimer.singleShot(ms, self, self._release)
 
@@ -108,6 +109,11 @@ class ItemView(QFrame):
         self._done = True
         self._set_buttons(False)
         self.decided.emit(self._item.request_id, decision)
+
+    def _cancel(self) -> None:
+        self._done = True
+        self._set_buttons(False)
+        self.cancelled.emit(self._item.request_id)
 
     def click_body(self) -> None:
         if self._item.session_id:
@@ -166,6 +172,9 @@ class Bubble(QWidget):
         self._more.setText(f"+{n} more" if n else "")
         self._more.setVisible(bool(n))
         self.show()
+
+    def rebuild(self) -> None:
+        self._key = None
 
     def title_text(self) -> str:
         return self._view.title.text() if self._view else ""

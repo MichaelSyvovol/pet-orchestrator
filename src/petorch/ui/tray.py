@@ -26,9 +26,10 @@ class Tray(QSystemTrayIcon):
         self.setContextMenu(self.menu)
         self.setToolTip(TITLE)
 
-    def set_telegram(self, running: bool) -> None:
-        self.tg_action.setText("Telegram chat: running" if running else "Start Telegram chat")
-        self.tg_action.setEnabled(not running)
+    def set_telegram(self, running: bool, starting: bool = False) -> None:
+        self.tg_action.setText("Telegram chat: running" if running
+                               else "Telegram chat: starting…" if starting else "Start Telegram chat")
+        self.tg_action.setEnabled(not (running or starting))
 
     def set_error(self, text: str | None) -> None:
         self.setToolTip(TITLE if text is None else f"{TITLE}\n{text}")

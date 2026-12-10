@@ -132,7 +132,8 @@ def pet_app(app, tmp_path, monkeypatch):
     cfg.mkdir(parents=True)
     (cfg / "config.json").write_text(json.dumps({"port": 0, "pet_meta": str(tmp_path / "none.json"),
                                                   "pet_sheet": str(tmp_path / "none.png"), "scale": 99}), "utf-8")
-    monkeypatch.setattr(app_mod, "register_hotkey", lambda spec, cb: True)
+    hotkeys = []
+    monkeypatch.setattr(app_mod, "register_hotkey", lambda spec, cb: hotkeys.append(cb) or True)
     monkeypatch.setattr(app_mod, "read_agents", lambda: [])
     monkeypatch.setattr(costs, "default", CostMeter(which=lambda n: None))
     from fakes import FakeRunner
@@ -146,7 +147,7 @@ def pet_app(app, tmp_path, monkeypatch):
     monkeypatch.setattr(app_mod, "ask_threshold", lambda parent=None: 7.5)
     a = app_mod.PetApp(app)
     a.dispatcher.root = tmp_path / "work"
-    a.launched, a.runner, a.tg_launched, a.sent_texts = launched, runner, tg_launched, sent_texts
+    a.launched, a.runner, a.tg_launched, a.sent_texts, a.hotkeys = launched, runner, tg_launched, sent_texts, hotkeys
     yield a
     a.timer.stop()
     a.shutdown()

@@ -89,6 +89,9 @@ class InboxPanel(QWidget):
             if changed:
                 row.hold_buttons(self._guard_ms)
 
+    def rebuild(self) -> None:
+        self._item_key = None
+
     def set_sessions(self, sessions: list[Session]) -> None:
         key = (tuple(replace(s) for s in sessions), int(self._clock() // 60))
         if key == self._session_key:

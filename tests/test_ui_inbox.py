@@ -233,3 +233,11 @@ def test_bubble_and_panel_forward_cancel_and_pin_overcap(app):
     b.show_items([InboxItem("overcap", "", "late", "", 9.0, "w3")])
     b.show_items([InboxItem("overcap", "", "early", "", 1.0, "w4"), InboxItem("overcap", "", "late", "", 9.0, "w3")])
     assert got == ["w1", "w2"] and b.title_text() == "late"
+
+
+def test_cancel_is_held_and_one_shot(app):
+    from petorch.ui.bubble import ItemView
+    v = ItemView(InboxItem("dispatched", "", "t", "d", 0, "w1")); got = []; v.cancelled.connect(got.append)
+    v.hold_buttons(10_000); v.cancel.click(); assert got == [] and not v.cancel.isEnabled()
+    v._release(); v.cancel.click(); v.cancel.click(); assert got == ["w1"] and not v.cancel.isEnabled()
+    b = Bubble(); b.show_items([InboxItem("dispatched", "", "t", "", 1.0, "w2")]); assert not b._view.cancel.isEnabled()

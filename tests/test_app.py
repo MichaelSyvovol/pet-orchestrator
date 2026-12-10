@@ -1,12 +1,17 @@
 import json
 import logging
+from dataclasses import replace
 from types import SimpleNamespace
 
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtWidgets import QMessageBox
 
-from conftest import post
+from conftest import post, wait_until
+from fakes import delta, init, result
 from petorch import app as app_mod
 from petorch.approvals import ApprovalQueue
+from petorch.dispatch import DispatchRequest
+from petorch.orchestrator import TurnResult
 from petorch.sessions import HookEvent, SessionTable
 
 
@@ -64,15 +69,6 @@ def test_log_file_rotates_in_data_dir(tmp_path):
         handler.close()
 
 
-from dataclasses import replace
-
-from PySide6.QtWidgets import QMessageBox
-
-from conftest import wait_until
-from fakes import delta, init, result
-from petorch.dispatch import DispatchRequest
-
-
 def test_first_launch_asks_threshold_and_saves(pet_app, app):
     app.processEvents()
     assert pet_app.settings.daily_cost_warn_usd == 7.5 and pet_app.chat_panel.send.isEnabled()
@@ -124,6 +120,7 @@ def test_chat_gets_orchestrator_token_only_in_child_env(pet_app, app):
 
 
 def test_hotkey_opens_chat_and_tg_not_started_by_default(pet_app):
+    assert pet_app.hotkeys == [pet_app.open_chat]
     pet_app.open_chat(); assert pet_app.chat_panel.isVisible() and pet_app.tg_launched == []
 
 
@@ -162,3 +159,45 @@ def test_shutdown_closes_chat(pet_app, monkeypatch):
     closed = []
     monkeypatch.setattr(pet_app.chat, "close", lambda: closed.append(True))
     pet_app.shutdown(); assert closed == [True]
+
+
+def test_chat_result_after_shutdown_does_not_reshow_panel(pet_app, app):
+    pet_app.shutdown()
+    pet_app.bridge.chat_done.emit(TurnResult(False, "", "", False, "chat closed", None)); app.processEvents()
+    assert not pet_app.chat_panel.isVisible() and "chat closed" not in pet_app.chat_panel.log.toPlainText()
+
+
+def test_telegram_confirm_cannot_start_twice(pet_app, monkeypatch):
+    asked = []
+
+    def question(*a, **k):
+        asked.append(1); pet_app.refresh(); pet_app.tray.tg_action.trigger()
+        return QMessageBox.Yes
+
+    monkeypatch.setattr(app_mod.QMessageBox, "question", question)
+    pet_app.tray.tg_action.trigger(); pet_app.tray.tg_action.trigger(); pet_app.refresh()
+    assert asked == [1] and len(pet_app.tg_launched) == 1
+    assert not pet_app.tray.tg_action.isEnabled() and pet_app.tray.tg_action.text() == "Telegram chat: starting…"
+    pet_app._apply_poll([{"sessionId": "t1", "kind": "background", "id": "b1", "name": "orchestrator-tg",
+                          "status": "idle"}], None)
+    assert pet_app.tray.tg_action.text() == "Telegram chat: running" and pet_app._tg_since is None
+
+
+def test_telegram_launch_failure_reenables(pet_app, monkeypatch):
+    monkeypatch.setattr(app_mod.QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    monkeypatch.setattr(app_mod, "tg_launch", lambda model, **kw: False)
+    pet_app.tray.tg_action.trigger()
+    assert pet_app.tray.tg_action.isEnabled() and "Could not start the Telegram chat" in pet_app.notice.text()
+
+
+def test_failed_overcap_decision_notifies_and_reenables(pet_app, app, tmp_path):
+    (tmp_path / "work" / "p").mkdir(parents=True)
+    pet_app.settings = replace(pet_app.settings, worker_cap=0)
+    o = pet_app.dispatcher.dispatch(DispatchRequest("t", "haiku", str(tmp_path / "work" / "p"), "r"))
+    pet_app.refresh()
+    assert wait_until(lambda: (app.processEvents(), pet_app.bubble.accept_button().isEnabled())[1])
+    pet_app.broker.set_paused(True, "cli")
+    pet_app.bubble.accept_button().click(); assert not pet_app.bubble.accept_button().isEnabled()
+    assert wait_until(lambda: (app.processEvents(), pet_app.notice.isVisible())[1])
+    assert f"Could not accept #{o.id}" in pet_app.notice.text() and pet_app.bubble.accept_button().isEnabled()
+    assert pet_app.launched == [] and pet_app.dispatcher.overcaps()
