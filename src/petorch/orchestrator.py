@@ -30,14 +30,28 @@ def scripts_env() -> dict[str, str]:
     return env
 
 
-def popen_runner(argv: list[str], cwd: str, stdin_text: str):
+def _write_stdin(stdin, text: str) -> None:
+    with contextlib.suppress(OSError, ValueError):
+        stdin.write(text)
+    with contextlib.suppress(OSError, ValueError):
+        stdin.close()
+
+
+def popen_runner(argv: list[str], cwd: str, stdin_text: str, env: dict[str, str] | None = None):
     proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", errors="replace",
-                            creationflags=subprocess.CREATE_NO_WINDOW, env=scripts_env())
-    with contextlib.suppress(OSError):
-        proc.stdin.write(stdin_text)
-        proc.stdin.close()
+                            creationflags=subprocess.CREATE_NO_WINDOW,
+                            env=scripts_env() if env is None else env)
+    threading.Thread(target=_write_stdin, args=(proc.stdin, stdin_text), name="orchestrator-stdin",
+                     daemon=True).start()
     return proc
+
+
+def _stop(proc) -> None:
+    with contextlib.suppress(Exception):
+        proc.kill()
+    with contextlib.suppress(Exception):
+        proc.wait(timeout=5)
 
 
 def turn_argv(model: str, session_id: str | None, instructions: Path) -> list[str]:
@@ -79,7 +93,9 @@ class ChatSession:
                  fallback_model: Callable[[], str], inbox: Callable[[], list[str]],
                  on_text: Callable[[str], None], on_done: Callable[[TurnResult], None], runner=popen_runner,
                  instructions: Path = INSTRUCTIONS, cwd: str = ORCH_CWD,
-                 clock: Callable[[], datetime] = datetime.now, turn_timeout_s: float = TURN_TIMEOUT_S):
+                 clock: Callable[[], datetime] = datetime.now, turn_timeout_s: float = TURN_TIMEOUT_S,
+                 token: str | None = None):
+        self._token = token
         self.state_path = Path(state_path)
         self.history = history
         self.model = model
@@ -97,6 +113,8 @@ class ChatSession:
         self._lock = threading.Lock()
         self._queue: list[str] = []
         self._worker: threading.Thread | None = None
+        self._proc = None
+        self._closed = False
 
     @property
     def busy(self) -> bool:
@@ -110,14 +128,35 @@ class ChatSession:
 
     def session_ids(self) -> set[str]:
         st = self._state()
-        return {x for x in (st.get("session_id"), st.get("previous")) if x} if st else set()
+        if not st:
+            return set()
+        abandoned = st.get("abandoned")
+        extra = [x for x in abandoned if isinstance(x, str)] if isinstance(abandoned, list) else []
+        return {x for x in (st.get("session_id"), st.get("previous"), *extra) if x}
 
     def submit(self, text: str) -> None:
         with self._lock:
+            if self._closed:
+                return
             self._queue.append(text)
             if self._worker is None:
                 self._worker = threading.Thread(target=self._loop, name="orchestrator-chat", daemon=True)
                 self._worker.start()
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._queue.clear()
+            proc = self._proc
+        if proc is not None:
+            _stop(proc)
+
+    def _env(self) -> dict[str, str]:
+        env = scripts_env()
+        env.pop("PETORCH_TOKEN", None)
+        if self._token:
+            env["PETORCH_TOKEN"] = self._token
+        return env
 
     def _loop(self) -> None:
         while True:
@@ -127,10 +166,11 @@ class ChatSession:
                     return
                 texts, self._queue = self._queue, []
             try:
-                self._turn("\n\n".join(texts))
+                res = self._turn("\n\n".join(texts))
             except Exception as e:
-                with contextlib.suppress(Exception):
-                    self.on_done(TurnResult(False, "", "", False, f"turn failed: {type(e).__name__}", None))
+                res = TurnResult(False, "", "", False, f"turn failed: {type(e).__name__}", None)
+            with contextlib.suppress(Exception):
+                self.on_done(res)
 
     def _state(self) -> dict | None:
         try:
@@ -142,7 +182,7 @@ class ChatSession:
             return None
         return st
 
-    def _turn(self, texts: str) -> None:
+    def _turn(self, texts: str) -> TurnResult:
         today = self.clock().date()
         st = self._state()
         old_id = st["session_id"] if st else None
@@ -152,6 +192,7 @@ class ChatSession:
                   if fresh else texts)
         model = self.model()
         run = self._run(model, resume, prompt)
+        primary_id = run.session_id
         fell_back = False
         if run.ok:
             self.fallback_active = False
@@ -160,26 +201,36 @@ class ChatSession:
             run = self._run(model, resume, prompt)
             if run.ok:
                 self.fallback_active = True
-        if fresh and run.session_id:
+        sid = run.session_id or primary_id
+        if fresh and sid:
+            state = {"date": today.isoformat(), "session_id": sid, "previous": old_id}
+            if primary_id and primary_id != sid:
+                state["abandoned"] = [primary_id]
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
-            self.state_path.write_text(json.dumps(
-                {"date": today.isoformat(), "session_id": run.session_id, "previous": old_id}), "utf-8")
-            self.history.append("orchestrator-session", session_id=run.session_id, previous=old_id,
-                                date=today.isoformat())
+            self.state_path.write_text(json.dumps(state), "utf-8")
+            self.history.append("orchestrator-session", session_id=sid, previous=old_id, date=today.isoformat())
         self.history.append("chat-turn", model=model, ok=run.ok, fell_back=fell_back)
-        self.on_done(TurnResult(run.ok, run.text, model, fell_back, run.error, run.session_id))
+        return TurnResult(run.ok, run.text, model, fell_back, run.error, sid)
 
     def _run(self, model: str, resume: str | None, prompt: str) -> _Run:
+        with self._lock:
+            if self._closed:
+                return _Run(False, "", "chat closed", None, False)
         try:
-            proc = self.runner(turn_argv(model, resume, self.instructions), self.cwd, prompt)
+            proc = self.runner(turn_argv(model, resume, self.instructions), self.cwd, prompt, self._env())
         except OSError as e:
             return _Run(False, "", f"claude could not start: {type(e).__name__}", None, False)
+        with self._lock:
+            self._proc = proc
+            closed = self._closed
+        if closed:
+            _stop(proc)
         st, parser = TurnState(), StreamParser()
         timed_out = threading.Event()
 
         def kill() -> None:
             timed_out.set()
-            proc.kill()
+            _stop(proc)
 
         timer = threading.Timer(self.turn_timeout_s, kill)
         timer.daemon = True
@@ -192,12 +243,16 @@ class ChatSession:
             code = proc.wait()
         finally:
             timer.cancel()
+            with self._lock:
+                self._proc = None
+            if code is None:
+                _stop(proc)
             with contextlib.suppress(Exception):
-                if code is None:
-                    proc.kill()
                 proc.stdout.close()
         if timed_out.is_set():
             return _Run(False, st.text, f"turn timed out after {self.turn_timeout_s} s", st.session_id, False)
+        if self._closed:
+            return _Run(False, st.text, "chat closed", st.session_id, False)
         if st.done and not st.is_error and code == 0:
             return _Run(True, st.text, None, st.session_id, False)
         launch = NO_RETRY_RE.search(st.error_text + "\n" + "\n".join(parser.noise))

@@ -28,6 +28,7 @@ class FakeProc:
     def __init__(self, events, code=0, gate=None, on_wait=None):
         self.events, self.code, self.gate = events, code, gate
         self.killed = False
+        self.waited = False
         self._on_wait = on_wait
         self.stdout = self._lines()
 
@@ -38,6 +39,7 @@ class FakeProc:
             yield e if isinstance(e, str) else json.dumps(e) + "\n"
 
     def wait(self, timeout=None):
+        self.waited = True
         if self._on_wait:
             self._on_wait()
             self._on_wait = None
@@ -53,6 +55,7 @@ class FakeRunner:
     def __init__(self, script):
         self.script = list(script)
         self.calls = []
+        self.envs = []
         self.procs = []
         self.max_concurrent = 0
         self._active = 0
@@ -62,9 +65,10 @@ class FakeRunner:
         with self._lock:
             self._active -= 1
 
-    def __call__(self, argv, cwd, stdin):
+    def __call__(self, argv, cwd, stdin, env=None):
         with self._lock:
             self.calls.append((list(argv), cwd, stdin))
+            self.envs.append(env)
             self._active += 1
             self.max_concurrent = max(self.max_concurrent, self._active)
             item = self.script.pop(0)
