@@ -33,3 +33,23 @@ def test_hook_token_is_stable(tmp_path):
 def test_app_dirs_from_env():
     d = app_dirs({"APPDATA": r"C:\A", "LOCALAPPDATA": r"C:\L"})
     assert d.config_dir == Path(r"C:\A\pet-orchestrator") and d.data_dir == Path(r"C:\L\pet-orchestrator")
+
+
+def test_wrong_type_falls_back_per_field(tmp_path):
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps({"port": "abc", "scale": "x", "hotkey": "Ctrl+K", "window_pos": [1, "y"]}), encoding="utf-8")
+    s = load_settings(p)
+    assert s.port == Settings().port and s.scale == 0.5 and s.window_pos is None
+    assert s.hotkey == "Ctrl+K"
+
+
+def test_non_object_root_gives_defaults(tmp_path):
+    p = tmp_path / "config.json"; p.write_text("[1, 2]", encoding="utf-8")
+    assert load_settings(p) == Settings()
+
+
+def test_path_fields_roundtrip(tmp_path):
+    p = tmp_path / "config.json"
+    s = replace(Settings(), pet_meta=Path(r"D:\x\a.json"), extra_meta=Path(r"D:\x\b.json"))
+    save_settings(s, p)
+    assert load_settings(p) == s

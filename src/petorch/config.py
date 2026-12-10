@@ -3,7 +3,7 @@ import logging
 import os
 import secrets
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -40,26 +40,59 @@ class Settings:
     window_pos: tuple[int, int] | None = None
 
 
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _pos(v):
+    return isinstance(v, (list, tuple)) and len(v) == 2 and all(map(_int, v))
+
+
 _PATH_FIELDS = {"pet_meta", "pet_sheet", "extra_meta", "extra_sheet"}
+_CHECKS = {
+    "pet_meta": lambda v: isinstance(v, str),
+    "pet_sheet": lambda v: isinstance(v, str),
+    "extra_meta": lambda v: v is None or isinstance(v, str),
+    "extra_sheet": lambda v: v is None or isinstance(v, str),
+    "scale": _num,
+    "hotkey": lambda v: isinstance(v, str),
+    "port": _int,
+    "poll_seconds": _num,
+    "stale_minutes": _int,
+    "approval_timeout_s": _int,
+    "history_days": _int,
+    "window_pos": lambda v: v is None or _pos(v),
+}
 
 
 def load_settings(path: Path) -> Settings:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            raise SettingsError("settings root must be an object")
-        known = {f.name for f in fields(Settings)}
-        kw = {k: v for k, v in raw.items() if k in known}
-        for k in _PATH_FIELDS & kw.keys():
-            kw[k] = None if kw[k] is None else Path(kw[k])
-        if kw.get("window_pos") is not None:
-            kw["window_pos"] = tuple(kw["window_pos"])
-        return Settings(**kw)
     except FileNotFoundError:
         return Settings()
-    except (OSError, ValueError, TypeError, SettingsError) as e:
+    except (OSError, ValueError) as e:
         log.error("bad settings %s: %s", path, SettingsError(str(e)))
         return Settings()
+    if not isinstance(raw, dict):
+        log.error("bad settings %s: %s", path, SettingsError("root must be an object"))
+        return Settings()
+    kw = {}
+    for k, v in raw.items():
+        if k not in _CHECKS:
+            continue
+        if not _CHECKS[k](v):
+            log.error("bad settings %s: %s", path, SettingsError(f"wrong type for {k}: {v!r}"))
+            continue
+        if k in _PATH_FIELDS and v is not None:
+            v = Path(v)
+        elif k == "window_pos" and v is not None:
+            v = tuple(v)
+        kw[k] = v
+    return Settings(**kw)
 
 
 def save_settings(settings: Settings, path: Path) -> None:
