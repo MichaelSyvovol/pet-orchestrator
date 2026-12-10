@@ -134,6 +134,13 @@ def test_poll_keeps_waiting_approval_while_request_held():
     assert t2.get("s1").status == "blocked"
 
 
+def test_hidden_session_never_appears():
+    t = SessionTable(); t.apply_hook(HookEvent("UserPromptSubmit", "orch", "x", {}, 1.0)); t.hide("orch")
+    t.apply_hook(HookEvent("Stop", "orch", "x", {}, 2.0))
+    t.apply_agents([{"sessionId": "orch", "kind": "background", "state": "done"}], now=3.0)
+    assert t.get("orch") is None and t.sessions() == []
+
+
 def test_unknown_agent_state_keeps_previous_status():
     t = SessionTable()
     t.apply_agents([{"sessionId": "a", "kind": "background", "state": "working"}], now=1)

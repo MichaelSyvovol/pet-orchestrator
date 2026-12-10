@@ -66,6 +66,7 @@ class SessionTable:
         self._rows: dict[str, Session] = {}
         self._polled: dict[str, str] = {}
         self._hook_at: dict[str, float] = {}
+        self.hidden: set[str] = set()
         self.last_error: str | None = None
 
     def apply_agents(self, entries: list[dict], now: float, held: set[str] | frozenset[str] = frozenset()) -> None:
@@ -75,6 +76,8 @@ class SessionTable:
             winner: dict[str, str] = {}
             for e in sorted(entries, key=lambda e: e.get("kind") == "interactive"):
                 sid = e["sessionId"]
+                if sid in self.hidden:
+                    continue
                 seen.add(sid)
                 mapped = _AGENT_STATE.get("blocked" if e.get("state") == "blocked" else e.get("status") or e.get("state"))
                 if mapped is not None:
@@ -111,13 +114,20 @@ class SessionTable:
             status = _HOOK_STATUS.get(ev.event)
             if ev.event == "Notification" and ev.payload.get("notification_type") == "permission_prompt":
                 status = "waiting-approval"
-            if status is None:
+            if status is None or ev.session_id in self.hidden:
                 return
             row = self._rows.get(ev.session_id)
             if row is None:
                 row = self._rows[ev.session_id] = Session(ev.session_id, "", ev.cwd, "unknown", None, None, status, ev.received_at)
             row.status, row.last_event_at = status, ev.received_at
             self._hook_at[ev.session_id] = ev.received_at
+
+    def hide(self, session_id: str) -> None:
+        with self._lock:
+            self.hidden.add(session_id)
+            self._rows.pop(session_id, None)
+            self._polled.pop(session_id, None)
+            self._hook_at.pop(session_id, None)
 
     def resume(self, session_id: str, now: float) -> None:
         with self._lock:

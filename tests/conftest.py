@@ -149,3 +149,30 @@ def broker(tmp_path):
     b.start()
     yield b
     b.stop()
+
+
+@pytest.fixture
+def full_broker(tmp_path):
+    from petorch.alerts import Alerts
+    from petorch.dispatch import Dispatcher
+    from petorch.msgqueue import MessageQueue
+    table, history = SessionTable(), History(tmp_path)
+    sent_texts, launched, stopped = [], [], []
+
+    def sender(text):
+        sent_texts.append(text)
+        return b.send_ok
+
+    def launch(argv, cwd):
+        launched.append((argv, cwd))
+        return 0
+
+    alerts = Alerts(sender, lambda: False, history)
+    b = Broker(TOKEN, table, ApprovalQueue(), history, port=0, alerts=alerts,
+               messages=MessageQueue(send=lambda sock, tok, texts: True))
+    b.send_ok, b.sent_texts, b.launched, b.stopped = True, sent_texts, launched, stopped
+    b.dispatcher = Dispatcher(table, history, alerts, cap=lambda: 20, paused=lambda: b.paused, launch=launch,
+                              stop=stopped.append, toplevel=lambda p: None, root=tmp_path / "work")
+    b.start()
+    yield b
+    b.stop()
