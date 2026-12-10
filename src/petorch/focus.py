@@ -1,4 +1,5 @@
 import ctypes
+import logging
 import re
 import subprocess
 from ctypes import wintypes
@@ -6,6 +7,7 @@ from typing import Callable, Literal
 
 from petorch.sessions import Session
 
+log = logging.getLogger(__name__)
 TH32CS_SNAPPROCESS = 0x2
 SW_RESTORE = 9
 
@@ -88,7 +90,8 @@ def focus_pid(pid: int) -> bool:
             return bool(u32.SetForegroundWindow(hwnd))
         finally:
             u32.AttachThreadInput(me, fg, False)
-    except Exception:
+    except Exception as e:
+        log.warning("focus_pid(%s) failed: %r", pid, e)
         return False
 
 

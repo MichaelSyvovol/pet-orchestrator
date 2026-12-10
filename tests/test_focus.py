@@ -65,3 +65,11 @@ def test_go_to_failed_when_launch_raises(monkeypatch):
 
     monkeypatch.setattr(focus, "open_attach", boom)
     assert go_to(Session("s", "n", "c", "background", None, "abc", "idle", 0.0)) == "failed"
+
+
+def test_focus_pid_failure_is_logged(monkeypatch, caplog):
+    def boom():
+        raise OSError("no snapshot")
+    monkeypatch.setattr(focus, "_windows", boom)
+    assert focus.focus_pid(1) is False
+    assert any(rec.levelname == "WARNING" and rec.name == "petorch.focus" for rec in caplog.records)

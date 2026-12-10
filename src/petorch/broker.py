@@ -1,5 +1,6 @@
 import hmac
 import json
+import logging
 import threading
 import time
 from dataclasses import asdict
@@ -10,6 +11,7 @@ from petorch.approvals import ApprovalQueue, hook_response
 from petorch.history import History
 from petorch.sessions import HookEvent, SessionTable
 
+log = logging.getLogger(__name__)
 MAX_BODY = 1024 * 1024
 _ANSWERED_ELSEWHERE = {"Stop", "StopFailure", "SessionEnd", "UserPromptSubmit"}
 
@@ -37,8 +39,8 @@ class Broker:
         if self._on_change:
             try:
                 self._on_change()
-            except Exception:
-                pass
+            except Exception as e:
+                log.warning("broker on_change failed: %s", type(e).__name__)
 
     def start(self) -> int:
         broker = self
@@ -108,11 +110,12 @@ class Broker:
                     if not isinstance(sid, str) or not sid:
                         return self._reply(400, {})
                     self._hook(name, sid, body)
-                except Exception:
+                except Exception as e:
+                    log.warning("broker request failed: %s", type(e).__name__)
                     try:
                         self._reply(503) if is_permission else self._reply(500, {})
-                    except Exception:
-                        pass
+                    except Exception as e2:
+                        log.warning("broker could not send the error reply: %s", type(e2).__name__)
 
             def _hook(self, event: str, sid: str, body: dict) -> None:
                 if event == "SessionStart":

@@ -70,7 +70,7 @@ def test_empty_token_rejected(tmp_path):
         Broker("", SessionTable(), ApprovalQueue(), History(tmp_path), port=0)
 
 
-def test_plain_hook_replies_empty_json_and_on_change_failure_is_contained(tmp_path):
+def test_plain_hook_replies_empty_json_and_on_change_failure_is_contained(tmp_path, caplog):
     def boom():
         raise RuntimeError("x")
     b = Broker(TOKEN, SessionTable(), ApprovalQueue(), History(tmp_path), port=0, on_change=boom)
@@ -78,16 +78,20 @@ def test_plain_hook_replies_empty_json_and_on_change_failure_is_contained(tmp_pa
     try:
         r = post(b, f"/h/{TOKEN}/PostToolUse", {"session_id": "s1", "cwd": "x"})
         assert r.status == 200 and r.json() == {}
+        assert any(rec.levelname == "WARNING" and rec.name == "petorch.broker" for rec in caplog.records)
     finally:
         b.stop()
 
 
-def test_failing_wait_gives_503_never_allow(broker, monkeypatch):
+def test_failing_wait_gives_503_never_allow(broker, monkeypatch, caplog):
     def bad_wait(rid):
         raise KeyError(rid)
     monkeypatch.setattr(broker.approvals, "wait", bad_wait)
-    r = post(broker, f"/h/{TOKEN}/PermissionRequest", {"session_id": "s1", "cwd": "x", "tool_name": "Bash", "tool_input": {}})
+    r = post(broker, f"/h/{TOKEN}/PermissionRequest", {"session_id": "s1", "cwd": "x", "tool_name": "Bash",
+                                                        "tool_input": {"command": "SECRETCMD"}})
     assert r.status == 503 and r.body == b""
+    assert any(rec.levelname == "WARNING" for rec in caplog.records)
+    assert TOKEN not in caplog.text and "SECRETCMD" not in caplog.text
 
 
 def test_permission_request_after_stop_creates_no_approval(broker):
