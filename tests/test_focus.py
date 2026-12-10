@@ -33,7 +33,7 @@ def test_go_to_failed_without_pid_or_bg():
 def test_open_attach_uses_wt():
     seen = []
     open_attach("abc", run=lambda args, **k: seen.append(args))
-    assert seen[0][:4] == ["wt.exe", "new-tab", "claude", "attach"] and seen[0][4] == "abc"
+    assert seen[0] == ["wt.exe", "-w", "0", "new-tab", "claude", "attach", "abc"]
 
 
 def test_open_attach_falls_back_to_cmd():
@@ -46,3 +46,22 @@ def test_open_attach_falls_back_to_cmd():
 
     open_attach("abc", run=run)
     assert seen[1] == ["cmd", "/c", "start", "", "claude", "attach", "abc"]
+
+
+def test_open_attach_rejects_metacharacters():
+    seen = []
+    open_attach("x&calc", run=lambda args, **k: seen.append(args))
+    assert seen == []
+
+
+def test_go_to_failed_on_bad_id(monkeypatch):
+    monkeypatch.setattr(focus, "focus_pid", lambda pid: False)
+    assert go_to(Session("s", "n", "c", "background", None, "x&calc", "idle", 0.0)) == "failed"
+
+
+def test_go_to_failed_when_launch_raises(monkeypatch):
+    def boom(bg_id, run=None):
+        raise PermissionError
+
+    monkeypatch.setattr(focus, "open_attach", boom)
+    assert go_to(Session("s", "n", "c", "background", None, "abc", "idle", 0.0)) == "failed"

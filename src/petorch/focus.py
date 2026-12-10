@@ -1,4 +1,5 @@
 import ctypes
+import re
 import subprocess
 from ctypes import wintypes
 from typing import Callable, Literal
@@ -72,7 +73,8 @@ def focus_pid(pid: int) -> bool:
             return False
         u32 = ctypes.windll.user32
         hwnd = wins[owner]
-        u32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        if u32.IsIconic(hwnd):
+            u32.ShowWindow(hwnd, 9)  # SW_RESTORE, only when minimized
         if u32.SetForegroundWindow(hwnd):
             return True
         # fallback: attach to the foreground thread's input queue
@@ -88,9 +90,14 @@ def focus_pid(pid: int) -> bool:
         return False
 
 
+_BG_ID = re.compile(r"^[A-Za-z0-9_-]+$")  # cmd.exe re-parses args, so allow no metacharacters
+
+
 def open_attach(bg_id: str, run: Callable = subprocess.Popen) -> None:
+    if not _BG_ID.fullmatch(bg_id):
+        return
     try:
-        run(["wt.exe", "new-tab", "claude", "attach", bg_id])
+        run(["wt.exe", "-w", "0", "new-tab", "claude", "attach", bg_id])
     except FileNotFoundError:
         run(["cmd", "/c", "start", "", "claude", "attach", bg_id])
 
@@ -98,7 +105,10 @@ def open_attach(bg_id: str, run: Callable = subprocess.Popen) -> None:
 def go_to(session: Session) -> Literal["focused", "attached", "failed"]:
     if session.kind == "interactive" and session.pid and focus_pid(session.pid):
         return "focused"
-    if session.bg_id:
-        open_attach(session.bg_id)
+    if session.bg_id and _BG_ID.fullmatch(session.bg_id):
+        try:
+            open_attach(session.bg_id)
+        except OSError:
+            return "failed"
         return "attached"
     return "failed"
