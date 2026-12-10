@@ -75,3 +75,14 @@ def test_out_of_range_and_non_finite_fall_back(tmp_path):
     p.write_text(json.dumps({"scale": 4, "poll_seconds": 0.5, "stale_minutes": 1440, "history_days": 3650}), "utf-8")
     s = load_settings(p)
     assert (s.scale, s.poll_seconds, s.stale_minutes, s.history_days) == (4, 0.5, 1440, 3650)
+
+
+def test_sleep_settings(tmp_path):
+    p = tmp_path / "config.json"
+    d = Settings()
+    assert (d.sleep_start_hour, d.sleep_end_hour, d.sleep_idle_minutes) == (0, 7, 30)
+    p.write_text(json.dumps({"sleep_start_hour": 23, "sleep_end_hour": 6, "sleep_idle_minutes": 45}), "utf-8")
+    s = load_settings(p)
+    assert (s.sleep_start_hour, s.sleep_end_hour, s.sleep_idle_minutes) == (23, 6, 45)
+    p.write_text(json.dumps({"sleep_start_hour": 24, "sleep_end_hour": -1, "sleep_idle_minutes": 0}), "utf-8")
+    assert load_settings(p) == d

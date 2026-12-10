@@ -37,6 +37,9 @@ class Settings:
     stale_minutes: int = 15
     approval_timeout_s: int = 600
     history_days: int = 30
+    sleep_start_hour: int = 0
+    sleep_end_hour: int = 7
+    sleep_idle_minutes: int = 30
     window_pos: tuple[int, int] | None = None
 
 
@@ -73,6 +76,9 @@ _CHECKS = {
     "stale_minutes": _int_in(1, 1440),
     "approval_timeout_s": _int,
     "history_days": _int_in(1, 3650),
+    "sleep_start_hour": _int_in(0, 23),
+    "sleep_end_hour": _int_in(0, 23),
+    "sleep_idle_minutes": _int_in(1, 1440),
     "window_pos": lambda v: v is None or _pos(v),
 }
 

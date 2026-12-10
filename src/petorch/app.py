@@ -155,7 +155,9 @@ class PetApp:
         elif self._idle_since is None:
             self._idle_since = datetime.now()
         if self.pet._prev_state is None:  # not mid-drag
-            state = aggregate(sessions, len(pending), len(self.tracker.finished), datetime.now(), self._idle_since)
+            s = self.settings
+            state = aggregate(sessions, len(pending), len(self.tracker.finished), datetime.now(), self._idle_since,
+                              s.sleep_start_hour, s.sleep_end_hour, s.sleep_idle_minutes)
             self.pet.sprite.set_state(state)
         self.pet.set_badge(len(pending))
         self.bubble.show_items(items)

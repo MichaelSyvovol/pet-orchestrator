@@ -32,3 +32,13 @@ def test_sleep_at_night_and_after_30_min():
     assert aggregate([], 0, 0, datetime(2026, 12, 10, 7, 0), idle_since=None) == "idle"
     assert aggregate([], 0, 0, NOON, idle_since=NOON - timedelta(minutes=30)) == "sleep"
     assert aggregate([], 0, 0, NOON, idle_since=NOON - timedelta(minutes=29)) == "idle"
+
+
+def test_sleep_window_configurable():
+    at = lambda h: datetime(2026, 12, 10, h, 0)
+    wrap = dict(sleep_start=22, sleep_end=6)
+    assert [aggregate([], 0, 0, at(h), None, **wrap) for h in (21, 22, 3, 6)] == ["idle", "sleep", "sleep", "idle"]
+    assert aggregate([], 0, 0, at(3), None, sleep_start=0, sleep_end=0) == "idle"
+    assert aggregate([], 0, 0, at(14), None, sleep_start=13, sleep_end=15) == "sleep"
+    assert aggregate([], 0, 0, NOON, NOON - timedelta(minutes=10), sleep_idle_minutes=10) == "sleep"
+    assert aggregate([], 0, 0, NOON, NOON - timedelta(minutes=9), sleep_idle_minutes=10) == "idle"
