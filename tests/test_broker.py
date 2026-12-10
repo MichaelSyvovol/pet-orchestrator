@@ -1,4 +1,5 @@
 import threading
+import time
 
 import pytest
 
@@ -6,7 +7,7 @@ from conftest import TOKEN, get, post, post_raw, start_permission_request_in_thr
 from petorch.approvals import ApprovalQueue
 from petorch.broker import Broker
 from petorch.history import History
-from petorch.sessions import SessionTable
+from petorch.sessions import HookEvent, SessionTable
 
 
 def test_wrong_token_403(broker):
@@ -163,3 +164,52 @@ def test_stop_during_create_gives_503_and_no_skip(broker, monkeypatch):
     r = post(broker, f"/h/{TOKEN}/PermissionRequest", {"session_id": "s1", "cwd": "x", "tool_name": "Bash", "tool_input": {}})
     assert r.status == 503 and r.body == b"" and broker.approvals.pending() == []
     assert broker.table.get("s1").status == "waiting-approval"
+
+
+@pytest.mark.parametrize("event", ["Stop", "StopFailure", "SessionEnd", "UserPromptSubmit"])
+def test_terminal_answer_resolves_held_request(tmp_path, event):
+    now = [0.0]
+    b = Broker(TOKEN, SessionTable(), ApprovalQueue(clock=lambda: now[0]), History(tmp_path), port=0)
+    b.start()
+    try:
+        held = start_permission_request_in_thread(b, "s1", "rm x")
+        wait_until(lambda: b.approvals.pending())
+        before = b.table.get("s1").status
+        assert before == "waiting-approval"
+        post(b, f"/h/{TOKEN}/{event}", {"session_id": "s1", "cwd": "x"})
+        assert b.approvals.pending() == []
+        r = held()
+        assert r.status == 503 and r.body == b""
+        now[0] = 10_000.0
+        assert b.approvals.pending() == [] and b.approvals.auto_skipped() == []
+        want = {"Stop": "idle", "StopFailure": "failed", "SessionEnd": "done", "UserPromptSubmit": "busy"}[event]
+        assert b.table.get("s1").status == want
+        text = "".join(p.read_text("utf-8") for p in tmp_path.glob("history-*.jsonl"))
+        assert '"decided_by": "terminal"' in text
+    finally:
+        b.stop()
+
+
+def test_post_tool_use_does_not_resolve_held_request(broker):
+    held = start_permission_request_in_thread(broker, "s1", "ls")
+    wait_until(lambda: broker.approvals.pending())
+    post(broker, f"/h/{TOKEN}/PostToolUse", {"session_id": "s1", "cwd": "x"})
+    [a] = broker.approvals.pending()
+    post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, "decision": "skip", "by": "pet"})
+    assert held().status == 200
+
+
+def test_no_synthetic_busy_when_status_moved_on(broker, monkeypatch):
+    real_wait = broker.approvals.wait
+
+    def wait(rid):
+        a = real_wait(rid)
+        broker.table.apply_hook(HookEvent("Stop", "s1", "x", {}, time.time()))
+        return a
+    monkeypatch.setattr(broker.approvals, "wait", wait)
+    held = start_permission_request_in_thread(broker, "s1", "ls")
+    wait_until(lambda: broker.approvals.pending())
+    [a] = broker.approvals.pending()
+    post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, "decision": "accept", "by": "pet"})
+    held()
+    assert broker.table.get("s1").status == "idle"

@@ -11,6 +11,7 @@ from petorch.history import History
 from petorch.sessions import HookEvent, SessionTable
 
 MAX_BODY = 1024 * 1024
+_ANSWERED_ELSEWHERE = {"Stop", "StopFailure", "SessionEnd", "UserPromptSubmit"}
 
 
 class _Server(ThreadingHTTPServer):
@@ -121,6 +122,8 @@ class Broker:
                 cwd, tool = str(body.get("cwd", "")), body.get("tool_name")
                 broker.table.apply_hook(HookEvent(event, sid, cwd, body, time.time()))
                 broker.history.append("hook", event=event, session_id=sid, cwd=cwd, tool_name=tool)
+                if event in _ANSWERED_ELSEWHERE:
+                    broker.approvals.resolve_session(sid)
                 broker.changed()
                 if event != "PermissionRequest":
                     return self._reply(200, {})
@@ -136,7 +139,7 @@ class Broker:
                                       decision=a.decision, decided_by=a.decided_by)
                 resp = hook_response(a)
                 if resp is not None:  # answered: the session runs again (503 paths leave Claude's own prompt)
-                    broker.table.apply_hook(HookEvent("PostToolUse", sid, cwd, {}, time.time()))
+                    broker.table.resume(sid, time.time())
                     broker.changed()
                 self._reply(503) if resp is None else self._reply(200, resp)
 

@@ -115,6 +115,13 @@ class SessionTable:
             row.status, row.last_event_at = status, ev.received_at
             self._hook_at[ev.session_id] = ev.received_at
 
+    def resume(self, session_id: str, now: float) -> None:
+        with self._lock:
+            row = self._rows.get(session_id)
+            if row is not None and row.status == "waiting-approval":
+                row.status, row.last_event_at = "busy", now
+                self._hook_at[session_id] = now
+
     def sessions(self) -> list[Session]:
         with self._lock:
             return [replace(r) for r in self._rows.values()]
