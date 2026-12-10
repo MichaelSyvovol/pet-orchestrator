@@ -1,10 +1,19 @@
 from petorch.inbox import InboxItem
 from petorch.sessions import Session
+import time
+
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel
 
 from petorch.ui.bubble import Bubble, age_text
 from petorch.ui.inbox_panel import InboxPanel
+
+
+def _wait_for(pred, ms: int) -> bool:
+    end = time.monotonic() + ms / 1000
+    while not pred() and time.monotonic() < end:
+        QTest.qWait(10)
+    return pred()
 
 
 def test_bubble_shows_top_and_count(app):
@@ -128,13 +137,13 @@ def test_buttons_held_after_rows_change(app):
     a = InboxItem("approval", "s1", "t", "", 1.0, "r1")
     p = InboxPanel(clock=lambda: 100.0); p.set_items([a])
     assert not p.accept_button(0).isEnabled() and not p.skip_button(0).isEnabled()
-    assert QTest.qWaitFor(lambda: p.accept_button(0).isEnabled(), 5000)
+    assert _wait_for(lambda: p.accept_button(0).isEnabled(), 5000)
     p.set_items([a]); assert p.accept_button(0).isEnabled()
     p.set_items([a, InboxItem("failed", "s2", "f", "", 2.0)])
     assert not p.accept_button(0).isEnabled()
     b = Bubble(clock=lambda: 100.0); b.show_items([a])
     assert not b.accept_button().isEnabled()
-    assert QTest.qWaitFor(lambda: b.accept_button().isEnabled(), 5000)
+    assert _wait_for(lambda: b.accept_button().isEnabled(), 5000)
 
 
 def test_decided_row_stays_disabled_after_hold(app):
