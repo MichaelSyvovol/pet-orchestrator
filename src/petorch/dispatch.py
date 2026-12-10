@@ -33,6 +33,8 @@ DASH_TASK = "refused: the task must not start with '-'"
 LONG_TASK = "refused: the task is longer than 8000 characters"
 BAD_REASON = "refused: give a one-line reason (1-200 characters)"
 LAUNCH_FAILED = "dispatch failed: claude exited with {code}"
+NOT_TRUSTED = "dispatch failed: workspace not trusted, open the folder in claude once"
+DECIDERS = frozenset({"pet", "cli", "telegram"})
 STARTED = "started {name} as #{id}"
 OVERCAP = "over the worker cap ({running}/{cap}): waiting for the owner's OK as #{id}"
 
@@ -144,6 +146,8 @@ def run_launch(argv: list[str], cwd: str) -> int:
                            creationflags=_NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired):
         return -1
+    if "Workspace not trusted" in (r.stdout or "") + (r.stderr or ""):
+        raise Refused(NOT_TRUSTED)
     name = re.escape(argv[argv.index("-n") + 1])
     if r.returncode == 0 and not re.search(rf"^backgrounded · \w+ · {name}\s*$", r.stdout or "", re.M):
         return -1
@@ -221,8 +225,20 @@ class Dispatcher:
                 count += s is not None and s.status in ACTIVE
         return count
 
-    def _reserve(self, req: DispatchRequest, cwd: str, id: str) -> Launch:
+    def _new_id(self) -> str:
+        while (id := "w" + secrets.token_hex(3)) in self._launches or id in self._overcaps:
+            pass
+        return id
+
+    def _reserve(self, req: DispatchRequest, cwd: str, id: str) -> tuple[Launch, list[str]]:
         now = self.clock()
+        others = [s.cwd for s in self.table.sessions() if s.status != "done"]
+        others += [l.cwd for l in self._launches.values() if self._fresh(l, now)]
+        launch = self._launches[id] = Launch(id, worker_name(req.name, id), req.model, req.mode, cwd, req.task,
+                                             req.reason, now, False)
+        return launch, others
+
+    def _worktree(self, cwd: str, others: list[str]) -> bool:
         cache: dict[str, str | None] = {}
 
         def top(p: str) -> str | None:
@@ -232,26 +248,35 @@ class Dispatcher:
 
         blocked = BLOCKED_ROOT if self.blocked is None else PureWindowsPath(self.blocked)
         mine = top(cwd)
-        others = [s.cwd for s in self.table.sessions() if s.status != "done"]
-        others += [l.cwd for l in self._launches.values() if self._fresh(l, now)]
-        worktree = mine is not None and any(
-            c and _string_refusal(c, blocked) is None and top(c) == mine for c in others)
-        launch = self._launches[id] = Launch(id, worker_name(req.name, id), req.model, req.mode, cwd, req.task,
-                                             req.reason, now, worktree)
-        return launch
+        return mine is not None and any(c and _string_refusal(c, blocked) is None and top(c) == mine for c in others)
 
-    def _launch(self, launch: Launch) -> DispatchResult:
-        code = self.launch(worker_argv(launch.name, launch.model, launch.mode, launch.task, launch.worktree),
-                           launch.cwd)
+    def _fail(self, launch: Launch, message: str) -> DispatchResult:
+        with self._lock:
+            self._launches.pop(launch.id, None)
+        if message != PAUSED:
+            self.history.append("dispatch", id=launch.id, status="failed", model=launch.model, cwd=launch.cwd,
+                                reason=launch.reason)
+        return DispatchResult("refused", message)
+
+    def _launch(self, launch: Launch, others: list[str]) -> DispatchResult:
+        worktree = self._worktree(launch.cwd, others)
+        with self._lock:
+            launch.worktree = worktree
+        if self.paused():
+            return self._fail(launch, PAUSED)
+        try:
+            code = self.launch(worker_argv(launch.name, launch.model, launch.mode, launch.task, worktree), launch.cwd)
+        except Refused as e:
+            return self._fail(launch, str(e))
         if code != 0:
-            with self._lock:
-                self._launches.pop(launch.id, None)
-            return DispatchResult("refused", LAUNCH_FAILED.format(code=code))
-        self._alert("dispatch", f"Started {launch.name} ({launch.model}) in {Path(launch.cwd).name}: {launch.task}",
-                    launch.id)
+            return self._fail(launch, LAUNCH_FAILED.format(code=code))
+        task = launch.task
+        with self._lock:
+            launch.started_at, launch.task = self.clock(), ""
+        self._alert("dispatch", f"Started {launch.name} ({launch.model}) in {Path(launch.cwd).name}: {task}", launch.id)
         self.history.append("dispatch", id=launch.id, status="started", model=launch.model, cwd=launch.cwd,
-                            reason=launch.reason, worktree=launch.worktree)
-        message = STARTED.format(name=launch.name, id=launch.id) + (" in its own worktree" if launch.worktree else "")
+                            reason=launch.reason, worktree=worktree)
+        message = STARTED.format(name=launch.name, id=launch.id) + (" in its own worktree" if worktree else "")
         return DispatchResult("started", message, launch.id)
 
     def dispatch(self, req: DispatchRequest) -> DispatchResult:
@@ -261,22 +286,22 @@ class Dispatcher:
             cwd = validate(req, self.root, self.blocked)
         except Refused as e:
             return DispatchResult("refused", str(e))
-        id = "w" + secrets.token_hex(3)
         with self._lock:
+            id = self._new_id()
             running, cap = self._running(), self.cap()
             if running < cap:
-                launch = self._reserve(req, str(cwd), id)
+                launch, others = self._reserve(req, str(cwd), id)
             else:
                 self._overcaps[id] = OverCap(id, req, str(cwd), self.clock())
         if running < cap:
-            return self._launch(launch)
+            return self._launch(launch, others)
         name = worker_name(req.name, id)
         self._alert("overcap", f"Over the worker cap ({running}/{cap}): {name} ({req.model}) in {cwd.name}: {req.task}", id)
         self.history.append("dispatch", id=id, status="overcap", model=req.model, cwd=str(cwd), reason=req.reason)
         return DispatchResult("overcap", OVERCAP.format(running=running, cap=cap, id=id), id)
 
     def decide_overcap(self, id: str, decision: str, by: str) -> bool:
-        if decision not in ("accept", "skip"):
+        if decision not in ("accept", "skip") or by not in DECIDERS:
             return False
         with self._lock:
             card = self._overcaps.get(id)
@@ -287,19 +312,24 @@ class Dispatcher:
             if decision == "accept" and self.paused():
                 return False
             card.decision = decision
-        self.history.append("dispatch-decision", id=id, decision=decision, decided_by=by)
         if decision == "accept":
             try:
                 cwd = validate(card.request, self.root, self.blocked)
-                with self._lock:
-                    launch = self._reserve(card.request, str(cwd), id)
-                result = self._launch(launch)
             except Refused as e:
-                result = DispatchResult("refused", str(e))
-            if result.status != "started":
                 self.history.append("dispatch", id=id, status="failed", model=card.request.model, cwd=card.cwd,
                                     reason=card.request.reason)
+                result = DispatchResult("refused", str(e))
+            else:
+                with self._lock:
+                    launch, others = self._reserve(card.request, str(cwd), id)
+                result = self._launch(launch, others)
+                if result.message == PAUSED:
+                    with self._lock:
+                        card.decision = None
+                    return False
+            if result.status != "started":
                 self._alert("failure", f"Over-cap dispatch {id} failed: {result.message}", id)
+        self.history.append("dispatch-decision", id=id, decision=decision, decided_by=by)
         return True
 
     def cancel(self, id: str, by: str) -> bool:
@@ -323,10 +353,10 @@ class Dispatcher:
             by_name = {s.name: s for s in sessions if s.name}
             for launch in self._launches.values():
                 s = by_name.get(launch.name) if launch.session_id is None else None
-                if s is None:
+                if s is None or not s.bg_id:
                     continue
                 launch.session_id, launch.bg_id = s.session_id, s.bg_id
-                if launch.cancel_pending and s.bg_id:
+                if launch.cancel_pending:
                     launch.cancel_pending = False
                     stops.append(s.bg_id)
         for bg_id in stops:

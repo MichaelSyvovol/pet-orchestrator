@@ -10,7 +10,8 @@ import pytest
 
 from petorch import dispatch
 from petorch.dispatch import (BLOCKED, BYPASS, BAD_MODE, BAD_MODEL, BAD_REASON, DASH_TASK, DEVICE, LAUNCH_FAILED,
-                              LONG_TASK, MISSING, NO_TASK, OUTSIDE, OVERCAP, PAUSED, Dispatcher, DispatchRequest,
+                              LONG_TASK, MISSING, NO_TASK, NOT_TRUSTED, OUTSIDE, OVERCAP, PAUSED, Dispatcher,
+                              DispatchRequest,
                               DispatchResult, Refused, git_toplevel, resolve_cwd, run_launch, validate, worker_argv,
                               worker_name)
 from petorch.history import History
@@ -219,6 +220,57 @@ def test_running_counts_active_dispatched_only(roots):
     d.reconcile(t.sessions()); assert d.running() == 0 and d.model_of("s9") == "haiku"
     now[0] += 61; d.dispatch(req(roots)); now[0] += 61; assert d.running() == 0
 
+def _history(tmp_path):
+    return "".join(p.read_text("utf-8") for p in tmp_path.glob("history-*.jsonl"))
+
+def test_pause_during_toplevel_blocks_launch(roots):
+    p = [False]
+    def top(path): p[0] = True; return None
+    d = make(paused=lambda: p[0], toplevel=top)
+    assert d.dispatch(req(roots)) == DispatchResult("refused", PAUSED) and d.launched == [] and d.running() == 0
+
+def test_pause_during_accept_keeps_card(roots):
+    p = [False]
+    def top(path): p[0] = True; return None
+    d = make(cap=lambda: 0, paused=lambda: p[0], toplevel=top); r = d.dispatch(req(roots))
+    assert not d.decide_overcap(r.id, "accept", "pet") and d.launched == [] and [o.id for o in d.overcaps()] == [r.id]
+
+def test_toplevel_runs_outside_the_lock(roots):
+    held = []
+    d = make(toplevel=lambda p: held.append(d._lock.locked()))
+    d.dispatch(req(roots)); assert held == [False]
+
+@pytest.mark.parametrize("by", ["orchestrator", "", "Telegram", "owner"])
+def test_decide_only_known_deciders(roots, by):
+    d = make(cap=lambda: 0); r = d.dispatch(req(roots))
+    assert not d.decide_overcap(r.id, "accept", by) and d.launched == [] and d.decide_overcap(r.id, "skip", "cli")
+
+def test_reconcile_waits_for_bg_id_then_stops_pending(roots):
+    d = make(); r = d.dispatch(req(roots)); name = d.notices()[0].name
+    assert d.cancel(r.id, "pet")
+    d.reconcile([Session("s9", name, "x", "background", None, None, "busy", 1.0)]); assert d.stopped == []
+    d.reconcile([Session("s9", name, "x", "background", None, "bg9", "busy", 1.0)]); assert d.stopped == ["bg9"]
+
+def test_ids_are_redrawn_until_unused(roots, monkeypatch):
+    draws = iter(["aaaaaa", "aaaaaa", "bbbbbb", "aaaaaa", "bbbbbb", "cccccc"])
+    monkeypatch.setattr(dispatch.secrets, "token_hex", lambda n: next(draws))
+    d = make(cap=lambda: 1)
+    assert [d.dispatch(req(roots)).id for _ in range(3)] == ["waaaaaa", "wbbbbbb", "wcccccc"]
+
+def test_not_trusted_and_failures_logged_without_task(roots, tmp_path):
+    def untrusted(argv, cwd): raise Refused(NOT_TRUSTED)
+    d = make(launch=untrusted)
+    assert d.dispatch(req(roots, task="secret plan")) == DispatchResult("refused", NOT_TRUSTED) and d.running() == 0
+    make(launch=lambda argv, cwd: 2).dispatch(req(roots, task="secret plan"))
+    text = _history(tmp_path)
+    assert text.count('"status": "failed"') == 2 and "secret plan" not in text
+
+def test_cancel_window_starts_when_launch_returns(roots):
+    def slow(argv, cwd): now[0] += 8; return 0
+    d = make(launch=slow); r = d.dispatch(req(roots, task="secret plan"))
+    assert d.notices()[0].task == ""
+    now[0] += 5; assert d.cancel(r.id, "pet")
+
 
 def _fake_run(code=0, stdout="", exc=None, seen=None):
     def run(argv, **kw):
@@ -235,7 +287,14 @@ def test_run_launch_needs_backgrounded_line(monkeypatch):
     monkeypatch.setattr(dispatch.subprocess, "run", _fake_run(0, "backgrounded · 5e657966 · fix-w1\r\nhelp\r\n", seen=seen))
     assert run_launch(argv, "D:/x") == 0 and seen[0][1]["cwd"] == "D:/x" and seen[0][1]["timeout"] == 60
     monkeypatch.setattr(dispatch.subprocess, "run", _fake_run(0, "Workspace not trusted. Run `claude` in D:/x once"))
-    assert run_launch(argv, "D:/x") == -1
+    with pytest.raises(Refused, match=re.escape(NOT_TRUSTED)): run_launch(argv, "D:/x")
+    monkeypatch.setattr(dispatch.subprocess, "run", _fake_run(1, "", ))
+    assert run_launch(argv, "D:/x") == 1
+    monkeypatch.setattr(dispatch.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(
+        argv, 1, "", "Error: Workspace not trusted. Run `claude` in D:/x once"))
+    with pytest.raises(Refused, match=re.escape(NOT_TRUSTED)): run_launch(argv, "D:/x")
+    monkeypatch.setattr(dispatch.subprocess, "run", _fake_run(0, "backgrounded · 5e657966 · fix-w1\n"))
+    assert run_launch(argv, "D:/x") == 0
     monkeypatch.setattr(dispatch.subprocess, "run", _fake_run(0, "backgrounded · 5e657966 · other-w2\n"))
     assert run_launch(argv, "D:/x") == -1
     monkeypatch.setattr(dispatch.subprocess, "run", _fake_run(3))
