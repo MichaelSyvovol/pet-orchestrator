@@ -103,7 +103,7 @@ class Broker:
                         return self._reply(400, {})
                     if kind == "api":
                         by, decision = body.get("by"), body.get("decision")
-                        ok = by in ("pet", "telegram") and decision in ("accept", "skip") and \
+                        ok = by in ("pet", "telegram", "cli") and decision in ("accept", "skip") and \
                             broker.approvals.decide(str(body.get("request_id", "")), decision, by)
                         return self._reply(200, {"ok": ok})
                     sid = body.get("session_id")

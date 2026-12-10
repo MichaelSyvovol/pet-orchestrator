@@ -220,3 +220,12 @@ def test_no_synthetic_busy_when_status_moved_on(broker, monkeypatch):
     post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, "decision": "accept", "by": "pet"})
     held()
     assert broker.table.get("s1").status == "idle"
+
+
+def test_decide_accepts_cli(broker):
+    held = start_permission_request_in_thread(broker, "s1", "ls")
+    wait_until(lambda: broker.approvals.pending())
+    [a] = broker.approvals.pending()
+    assert post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, "decision": "skip", "by": "cli"}).json() == {"ok": True}
+    held()
+    assert a.decided_by == "cli"

@@ -33,6 +33,8 @@ def test_petctl_decide_roundtrip(broker, monkeypatch, tmp_path):
     rid = broker.approvals.pending()[0].request_id
     assert petctl.main(["decide", rid, "skip"]) == 0
     assert held().json()["hookSpecificOutput"]["decision"]["behavior"] == "deny"
+    text = "".join(p.read_text("utf-8") for p in tmp_path.glob("history-*.jsonl"))
+    assert '"decided_by": "cli"' in text
 
 
 def test_petctl_status_and_pending(broker, monkeypatch, tmp_path, capsys):

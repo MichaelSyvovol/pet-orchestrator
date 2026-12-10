@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     base = f"http://127.0.0.1:{load_settings(d / 'config.json').port}/api/{token}"
     try:
         if args[0] == "decide":
-            ok = _call(base, "/decide", {"request_id": args[1], "decision": args[2], "by": "pet"}).get("ok")
+            ok = _call(base, "/decide", {"request_id": args[1], "decision": args[2], "by": "cli"}).get("ok")
             print("decided" if ok else "not decided (unknown, expired or already answered)")
             return 0 if ok else 1
         rows = _call(base, "/sessions" if args[0] == "status" else "/pending")
