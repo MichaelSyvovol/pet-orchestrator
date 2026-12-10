@@ -1,0 +1,112 @@
+import threading
+
+import pytest
+
+from conftest import TOKEN, get, post, post_raw, start_permission_request_in_thread, wait_until
+from petorch.approvals import ApprovalQueue
+from petorch.broker import Broker
+from petorch.history import History
+from petorch.sessions import SessionTable
+
+
+def test_wrong_token_403(broker):
+    assert post(broker, "/h/wrong/Stop", {"session_id": "s1", "cwd": "x"}).status == 403
+
+
+def test_hook_updates_table(broker):
+    post(broker, f"/h/{TOKEN}/UserPromptSubmit", {"session_id": "s1", "cwd": r"D:\робота"})
+    assert broker.table.get("s1").status == "busy" and broker.table.get("s1").cwd == r"D:\робота"
+
+
+def test_permission_request_accept(broker):
+    result = {}
+    t = threading.Thread(target=lambda: result.update(r=post(broker, f"/h/{TOKEN}/PermissionRequest",
+        {"session_id": "s1", "cwd": "x", "tool_name": "Bash", "tool_input": {"command": "git push"}})))
+    t.start(); wait_until(lambda: broker.approvals.pending())
+    [a] = broker.approvals.pending()
+    assert post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, "decision": "accept", "by": "pet"}).json() == {"ok": True}
+    t.join(5)
+    assert result["r"].json()["hookSpecificOutput"]["decision"]["behavior"] == "allow"
+
+
+def test_stop_while_holding_gives_503_not_allow(broker):
+    result = {}
+    t = threading.Thread(target=lambda: result.update(r=post(broker, f"/h/{TOKEN}/PermissionRequest",
+        {"session_id": "s1", "cwd": "x", "tool_name": "Bash", "tool_input": {"command": "x"}})))
+    t.start(); wait_until(lambda: broker.approvals.pending()); broker.stop(); t.join(5)
+    assert result["r"].status == 503 and result["r"].body == b""
+
+
+def test_session_start_keeps_messaging_in_memory_only(broker, tmp_path):
+    post(broker, f"/h/{TOKEN}/SessionStart", {"session_id": "s1", "cwd": "x",
+         "messaging_socket": r"\\.\pipe\x", "messaging_token": "SECRET"})
+    assert broker.messaging["s1"] == (r"\\.\pipe\x", "SECRET")
+    assert "SECRET" not in get(broker, f"/api/{TOKEN}/sessions").text
+    assert all("SECRET" not in p.read_text("utf-8") for p in tmp_path.glob("history-*.jsonl"))
+
+
+def test_bad_body_400(broker):
+    assert post_raw(broker, f"/h/{TOKEN}/Stop", b"{nope").status == 400
+    assert post(broker, f"/h/{TOKEN}/Stop", {"cwd": "x"}).status == 400
+    assert broker.table.sessions() == []
+
+
+def test_oversized_body_400(broker):
+    assert post_raw(broker, f"/h/{TOKEN}/Stop", b" " * (1024 * 1024 + 1)).status == 400
+    assert broker.table.sessions() == []
+
+
+def test_unknown_path_404(broker):
+    assert get(broker, "/nope").status == 404
+    assert get(broker, f"/api/{TOKEN}/nope").status == 404
+
+
+def test_empty_token_rejected(tmp_path):
+    with pytest.raises(ValueError):
+        Broker("", SessionTable(), ApprovalQueue(), History(tmp_path), port=0)
+
+
+def test_plain_hook_replies_empty_json_and_on_change_failure_is_contained(tmp_path):
+    def boom():
+        raise RuntimeError("x")
+    b = Broker(TOKEN, SessionTable(), ApprovalQueue(), History(tmp_path), port=0, on_change=boom)
+    b.start()
+    try:
+        r = post(b, f"/h/{TOKEN}/PostToolUse", {"session_id": "s1", "cwd": "x"})
+        assert r.status == 200 and r.json() == {}
+    finally:
+        b.stop()
+
+
+def test_failing_wait_gives_503_never_allow(broker, monkeypatch):
+    def bad_wait(rid):
+        raise KeyError(rid)
+    monkeypatch.setattr(broker.approvals, "wait", bad_wait)
+    r = post(broker, f"/h/{TOKEN}/PermissionRequest", {"session_id": "s1", "cwd": "x", "tool_name": "Bash", "tool_input": {}})
+    assert r.status == 503 and r.body == b""
+
+
+def test_permission_request_after_stop_creates_no_approval(broker):
+    broker._stopping.set()
+    r = post(broker, f"/h/{TOKEN}/PermissionRequest", {"session_id": "s1", "cwd": "x", "tool_name": "Bash", "tool_input": {}})
+    assert r.status == 503 and r.body == b"" and broker.approvals.pending() == []
+
+
+def test_history_has_no_tool_input_and_records_decision(broker, tmp_path):
+    wait = start_permission_request_in_thread(broker, "s1", "echo SECRETCMD")
+    wait_until(lambda: broker.approvals.pending())
+    [a] = broker.approvals.pending()
+    post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, "decision": "skip", "by": "telegram"})
+    assert wait().json()["hookSpecificOutput"]["decision"]["behavior"] == "deny"
+    text = "".join(p.read_text("utf-8") for p in tmp_path.glob("history-*.jsonl"))
+    assert "SECRETCMD" not in text and a.request_id in text and "telegram" in text and "skip" in text
+
+
+def test_api_pending_and_sessions(broker):
+    wait = start_permission_request_in_thread(broker, "s1", "ls")
+    wait_until(lambda: broker.approvals.pending())
+    [p] = get(broker, f"/api/{TOKEN}/pending").json()
+    assert p["tool_name"] == "Bash" and p["session_id"] == "s1"
+    assert get(broker, f"/api/{TOKEN}/sessions").json()[0]["session_id"] == "s1"
+    post(broker, f"/api/{TOKEN}/decide", {"request_id": p["request_id"], "decision": "accept", "by": "pet"})
+    wait()

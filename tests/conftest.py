@@ -48,3 +48,83 @@ def animations(tmp_path) -> AnimationSet:
     img.save(str(sheet))
     rows = {n: Row(n, i, 6) for i, n in enumerate(names)}
     return AnimationSet(Atlas(sheet, 8, 192, 208, rows))
+
+
+# --- broker helpers ---
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+
+from petorch.approvals import ApprovalQueue
+from petorch.broker import Broker
+from petorch.history import History
+from petorch.sessions import SessionTable
+
+TOKEN = "test-token"
+
+
+@dataclass
+class Resp:
+    status: int
+    body: bytes
+
+    def json(self):
+        return json.loads(self.body)
+
+    @property
+    def text(self) -> str:
+        return self.body.decode("utf-8")
+
+
+def _send(broker, path, data=None):
+    req = urllib.request.Request(f"http://127.0.0.1:{broker.port}{path}", data=data,
+                                 method="GET" if data is None else "POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return Resp(r.status, r.read())
+    except urllib.error.HTTPError as e:
+        return Resp(e.code, e.read())
+
+
+def post_raw(broker, path, data: bytes) -> Resp:
+    return _send(broker, path, data)
+
+
+def post(broker, path, obj) -> Resp:
+    return _send(broker, path, json.dumps(obj).encode("utf-8"))
+
+
+def get(broker, path) -> Resp:
+    return _send(broker, path)
+
+
+def wait_until(pred, timeout=5):
+    end = time.time() + timeout
+    while time.time() < end:
+        if pred():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def start_permission_request_in_thread(broker, session_id, command):
+    out = {}
+    t = threading.Thread(target=lambda: out.update(r=post(broker, f"/h/{TOKEN}/PermissionRequest", {
+        "session_id": session_id, "cwd": "x", "tool_name": "Bash", "tool_input": {"command": command}})))
+    t.start()
+
+    def join() -> Resp:
+        t.join(10)
+        return out["r"]
+    return join
+
+
+@pytest.fixture
+def broker(tmp_path):
+    b = Broker(TOKEN, SessionTable(), ApprovalQueue(), History(tmp_path), port=0)
+    b.start()
+    yield b
+    b.stop()
