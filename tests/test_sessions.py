@@ -1,3 +1,4 @@
+import json
 from subprocess import CompletedProcess
 
 import pytest
@@ -59,3 +60,29 @@ def test_last_event_changes_only_on_status_change(fixtures):
     assert t.get("a1b2c3d4-0000-4111-8222-333344445555").last_event_at == 100
     entries[4]["status"] = "idle"; t.apply_agents(entries, now=300)
     assert t.get("a1b2c3d4-0000-4111-8222-333344445555").last_event_at == 300
+
+
+def test_merged_pair_stable_across_polls(fixtures):
+    entries = parse_agents_json((fixtures / "agents.json").read_text("utf-8"))
+    sid = "15baea21-d861-4d92-9bfc-d20224acc56a"
+    t = SessionTable(); t.apply_agents(entries, now=100)
+    t.apply_hook(HookEvent("PermissionRequest", sid, "x", {}, 150.0))
+    t.apply_agents(entries, now=200)
+    assert t.get(sid).status == "waiting-approval" and t.get(sid).last_event_at == 150.0
+    t2 = SessionTable(); t2.apply_agents(entries, now=100); t2.apply_agents(entries, now=200)
+    assert t2.get(sid).last_event_at == 100
+
+
+def test_malformed_entries_skipped():
+    good = {"sessionId": "s1", "kind": "interactive", "pid": 1, "status": "busy"}
+    out = parse_agents_json(json.dumps([1, {"kind": "background"}, {"sessionId": ""}, good]))
+    assert out == [good]
+    with pytest.raises(AgentsError): parse_agents_json("{}")
+
+
+def test_read_agents_uses_utf8():
+    seen = {}
+    def run(*a, **k):
+        seen.update(k); return CompletedProcess([], 0, "[]", "")
+    read_agents(run=run)
+    assert seen["encoding"] == "utf-8" and seen["errors"] == "replace"

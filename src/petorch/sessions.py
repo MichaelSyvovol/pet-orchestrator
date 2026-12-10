@@ -44,12 +44,12 @@ def parse_agents_json(text: str) -> list[dict]:
         raise AgentsError(f"bad agents JSON: {e}") from e
     if not isinstance(data, list):
         raise AgentsError("agents JSON is not a list")
-    return data
+    return [e for e in data if isinstance(e, dict) and isinstance(e.get("sessionId"), str) and e["sessionId"]]
 
 
 def read_agents(run: Callable = subprocess.run) -> list[dict]:
     try:
-        r = run(["claude", "agents", "--json"], capture_output=True, text=True, timeout=10)
+        r = run(["claude", "agents", "--json"], capture_output=True, encoding="utf-8", errors="replace", timeout=10)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise AgentsError(f"claude agents failed: {e!r}") from e
     if r.returncode != 0:
@@ -67,17 +67,15 @@ class SessionTable:
     def apply_agents(self, entries: list[dict], now: float) -> None:
         self.last_error = None
         seen: set[str] = set()
-        for e in sorted(entries, key=lambda e: e.get("kind") == "interactive"):  # interactive wins on merge
+        winner: dict[str, str] = {}  # one status per session; interactive over background
+        for e in sorted(entries, key=lambda e: e.get("kind") == "interactive"):
             sid = e["sessionId"]
             seen.add(sid)
-            status = "blocked" if e.get("state") == "blocked" else e.get("status") or e.get("state") or "idle"
+            winner[sid] = "blocked" if e.get("state") == "blocked" else e.get("status") or e.get("state") or "idle"
             row = self._rows.get(sid)
             if row is None:
-                row = self._rows[sid] = Session(sid, "", "", e.get("kind", "unknown"), None, None, status, now)
-                self._polled[sid] = status
-            elif self._polled.get(sid) != status:
-                row.status, row.last_event_at = status, now
-                self._polled[sid] = status
+                row = self._rows[sid] = Session(sid, "", "", e.get("kind", "unknown"), None, None, winner[sid], now)
+                self._polled[sid] = winner[sid]
             row.name, row.cwd = e.get("name", row.name), e.get("cwd", row.cwd)
             if e.get("kind") == "interactive":
                 row.kind, row.pid = "interactive", e.get("pid")
@@ -85,6 +83,10 @@ class SessionTable:
                 row.bg_id = e.get("id")
                 if row.kind == "unknown":
                     row.kind = e.get("kind", "background")
+        for sid, status in winner.items():
+            if self._polled.get(sid) != status:
+                self._rows[sid].status, self._rows[sid].last_event_at = status, now
+                self._polled[sid] = status
         for sid in list(self._rows):
             if sid not in seen and now - self._hook_at.get(sid, float("-inf")) > _HOOK_GRACE_S:
                 del self._rows[sid]
