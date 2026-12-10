@@ -5,6 +5,14 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 
+def _scrub(value):
+    if isinstance(value, dict):
+        return {k: _scrub(v) for k, v in value.items() if "token" not in str(k).lower()}
+    if isinstance(value, (list, tuple)):
+        return [_scrub(v) for v in value]
+    return value
+
+
 class History:
     def __init__(self, directory: Path, days: int = 30,
                  clock: Callable[[], datetime] = datetime.now):
@@ -19,7 +27,7 @@ class History:
     def append(self, kind: str, **fields) -> None:
         now = self.clock()
         row = {"ts": now.isoformat(), "kind": kind}
-        row.update({k: v for k, v in fields.items() if "token" not in k.lower()})
+        row.update(_scrub(fields))
         line = json.dumps(row, ensure_ascii=False, default=str)
         with self._lock:
             self.directory.mkdir(parents=True, exist_ok=True)

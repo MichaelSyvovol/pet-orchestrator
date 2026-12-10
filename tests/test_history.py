@@ -22,3 +22,28 @@ def test_prune(tmp_path):
         (tmp_path / f"history-{d}.jsonl").write_text("", "utf-8")
     h = History(tmp_path, days=30, clock=lambda: datetime(2026, 12, 10))
     assert h.prune() == 1 and not (tmp_path / "history-2026-11-01.jsonl").exists()
+
+
+def test_nested_token_fields_dropped(tmp_path):
+    h = History(tmp_path, clock=lambda: datetime(2026, 12, 10))
+    h.append("x", env={"CLAUDE_CODE_MESSAGING_TOKEN": "SECRET1", "ok": 1},
+             items=[{"hook_token": "SECRET2", "a": [{"Token": "SECRET3", "b": 2}]}])
+    text = (tmp_path / "history-2026-12-10.jsonl").read_text("utf-8")
+    assert "SECRET" not in text and "oken" not in text.replace("kind", "")
+    [row] = h.read(date(2026, 12, 10))
+    assert row["env"] == {"ok": 1} and row["items"] == [{"a": [{"b": 2}]}]
+
+
+def test_concurrent_append(tmp_path):
+    import threading
+    h = History(tmp_path, clock=lambda: datetime(2026, 12, 10))
+
+    def work(t):
+        for i in range(50):
+            h.append("e", t=t, i=i, pad="я" * 200)
+
+    ts = [threading.Thread(target=work, args=(t,)) for t in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    rows = h.read(date(2026, 12, 10))
+    assert len(rows) == 400 and len({(r["t"], r["i"]) for r in rows}) == 400
