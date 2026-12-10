@@ -63,6 +63,7 @@ NO_PAUSE = "Broker is not running; Pause is unavailable."
 NO_VOICE = "Could not start voice typing."
 chat_runner = popen_runner
 tg_launch = tg_launcher.launch
+dictate_send = voice.send_win_h
 
 
 class OncePerMinute(logging.Filter):
@@ -434,14 +435,13 @@ class PetApp:
             self._tg_since = time.monotonic()
 
     def _on_hook(self, ev: HookEvent) -> None:
-        if self.detector.observe(ev):
-            self.bridge.celebrate.emit()
-        elif ev.event == "Stop" and self.dispatcher.model_of(ev.session_id) is not None:
+        first = False
+        if ev.event == "Stop" and self.dispatcher.model_of(ev.session_id) is not None:
             with self._celebrate_lock:
                 first = ev.session_id not in self._celebrated
                 self._celebrated.add(ev.session_id)
-            if first:
-                self.bridge.celebrate.emit()
+        if self.detector.observe(ev) or first:
+            self.bridge.celebrate.emit()
 
     def set_quiet(self, on: bool) -> None:
         self.quiet = on
@@ -645,12 +645,17 @@ class PetApp:
         elif name == "chat":
             self.open_chat()
         elif name == "dictate":
-            self._show_notice([NO_VOICE if voice.dictate(self.chat_panel) is False else HINT])
+            voice.dictate(self.chat_panel, send=dictate_send, on_fail=self._voice_failed)
+            self._show_notice([HINT])
         elif name == "pause":
             if self.broker is None:
                 self._show_notice([NO_PAUSE])
             else:
                 self._set_paused(not self.broker.paused)
+
+    def _voice_failed(self) -> None:
+        if not self._down:
+            self._show_notice([NO_VOICE])
 
     def _dropped(self, path: Path) -> None:
         try:

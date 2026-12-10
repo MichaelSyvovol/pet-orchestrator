@@ -36,9 +36,10 @@ def send_win_h() -> bool:
     return ctypes.windll.user32.SendInput(len(keys), arr, ctypes.sizeof(INPUT)) == len(keys)
 
 
-def dictate(panel, send: Callable[[], bool] = send_win_h, delay_ms: int = 150) -> None:
+def dictate(panel, send: Callable[[], bool] = send_win_h, delay_ms: int = 150,
+            on_fail: Callable[[], None] | None = None) -> None:
     if not panel.isVisible():
         panel.open()
     panel.activateWindow()
     panel.input.setFocus()
-    QTimer.singleShot(delay_ms, send)
+    QTimer.singleShot(delay_ms, lambda: send() or (on_fail and on_fail()))

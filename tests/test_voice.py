@@ -47,3 +47,12 @@ def test_dictate_keeps_open_panel_draft(app):
     p = FakePanel(visible=True)
     dictate(p, send=lambda: True, delay_ms=10)
     assert p.opened == [] and p.input.focused
+
+
+def test_dictate_calls_on_fail_only_when_send_fails(app):
+    for ok, expected in ((False, [1]), (True, [])):
+        failed = []
+        dictate(FakePanel(visible=True), send=lambda: ok, delay_ms=10, on_fail=lambda: failed.append(1))
+        assert failed == []
+        QTest.qWait(150)
+        assert failed == expected

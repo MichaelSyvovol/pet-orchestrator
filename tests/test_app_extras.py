@@ -273,7 +273,7 @@ def test_quiet_reaches_alerts(pet_app):
 def test_paw_chat_dictate_pause(pet_app, monkeypatch):
     opened, dictated = [], []
     monkeypatch.setattr(pet_app.chat_panel, "open", lambda draft="", cwd=None: opened.append((draft, cwd)))
-    monkeypatch.setattr(app_mod.voice, "dictate", lambda panel: dictated.append(panel))
+    monkeypatch.setattr(app_mod.voice, "dictate", lambda panel, **kw: dictated.append(panel))
     pet_app._paw_choice("chat"); pet_app._paw_choice("dictate"); pet_app._paw_choice("pause")
     assert opened == [("", None)] and dictated == [pet_app.chat_panel] and pet_app.notice.text() == HINT
     assert pet_app.broker.paused is True
@@ -282,10 +282,15 @@ def test_paw_chat_dictate_pause(pet_app, monkeypatch):
     pet_app.paw_menu.close()
 
 
-def test_dictate_failure_notice(pet_app, monkeypatch):
-    monkeypatch.setattr(app_mod.voice, "dictate", lambda panel: False)
+@pytest.mark.parametrize("ok", [True, False])
+def test_dictate_reports_failed_send(pet_app, monkeypatch, ok):
+    sent = []
+    monkeypatch.setattr(app_mod, "dictate_send", lambda: sent.append(1) or ok)
     pet_app._paw_choice("dictate")
-    assert pet_app.notice.text() == "Could not start voice typing."
+    assert pet_app.notice.text() == HINT and pet_app.chat_panel.isVisible() and sent == []
+    assert pump(lambda: sent == [1])
+    QTest.qWait(50)
+    assert pet_app.notice.text() == (HINT if ok else "Could not start voice typing.")
 
 
 def test_pause_without_broker(pet_app):
@@ -318,6 +323,16 @@ def test_dispatched_worker_stop_celebrates_once(calm_app, monkeypatch):
     post(pet_app.broker, f"{h}/Stop", {"session_id": "other", "cwd": "x"})
     QTest.qWait(100); pet_app.refresh()
     assert pet_app.pet.sprite.state != "celebrate"
+
+
+def test_dispatched_stop_marked_even_when_detector_celebrates(pet_app, monkeypatch):
+    got, hits = [], iter([True, False])
+    pet_app.bridge.celebrate.connect(lambda: got.append(1))
+    monkeypatch.setattr(pet_app.dispatcher, "model_of", lambda sid: "haiku")
+    monkeypatch.setattr(pet_app.detector, "observe", lambda ev: next(hits))
+    ev = HookEvent("Stop", "w1", "x", {}, 1.0)
+    pet_app._on_hook(ev); pet_app._on_hook(ev)
+    assert got == [1]
 
 
 def test_cost_meter_counts_turn_orchestrator(pet_app, monkeypatch):
