@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import secrets
 import threading
@@ -10,6 +11,8 @@ from typing import Literal
 from .history import History
 from .sessions import Session, SessionTable
 
+log = logging.getLogger(__name__)
+
 PREFACE = "Message from the owner via the orchestrator:"
 SENDER = "pet-orchestrator"
 SETTLE_S = 2.0
@@ -19,7 +22,7 @@ _PIPE = re.compile(r"\\\\\.\\pipe\\[A-Za-z0-9._-]{1,200}")
 
 
 def valid_pipe(path: str) -> bool:
-    return re.fullmatch(_PIPE, path) is not None and path.rsplit("\\", 1)[-1] not in (".", "..")
+    return re.fullmatch(_PIPE, path) is not None and not path.endswith(".")
 
 
 def pipe_send(socket: str, token: str, texts: list[str], settle_s: float = 0.2) -> bool:
@@ -77,8 +80,18 @@ class MessageQueue:
     def _set(self, m: Message, state: str, reason: str = "") -> None:
         m.state, m.reason = state, reason
         if self._history is not None:
-            self._history.append("message", message_id=m.id, session_id=m.session_id,
-                                 state=state, by=m.by, reason=reason)
+            try:
+                self._history.append("message", message_id=m.id, session_id=m.session_id,
+                                     state=state, by=m.by, reason=reason)
+            except OSError as e:
+                log.warning("message history write failed: %s", type(e).__name__)
+
+    def _requeue(self, sid: str, msgs: list[Message]) -> None:
+        with self._lock:
+            self._inflight.discard(sid)
+            for m in msgs:
+                if m.state == "sending":
+                    m.state = "queued"
 
     def enqueue(self, session_id: str, text: str, by: str) -> str:
         if not text or len(text) > MAX_TEXT:
@@ -123,32 +136,39 @@ class MessageQueue:
                     for m in msgs:
                         self._set(m, "not-delivered", "no messaging channel (session started before the pet)")
                     continue
-                again = table.get(sid)
-                if again is None or again.status != "idle" or again.last_event_at != s.last_event_at:
-                    continue
                 self._inflight.add(sid)
                 for m in msgs:
                     m.state = "sending"
-                batches.append((sid, creds, msgs))
+                batches.append((sid, creds, msgs, s.last_event_at))
         written = 0
-        for sid, creds, msgs in batches:
-            try:
-                ok = self._send(creds[0], creds[1], [m.text for m in msgs])
-            except Exception:
-                ok = False
-            with self._lock:
-                self._inflight.discard(sid)
-                for m in msgs:
-                    if ok:
-                        m.sent_at = now
-                        self._set(m, "sent")
-                        if m.id in self._busy_early:
-                            self._set(m, "delivered")
-                    else:
-                        self._set(m, "not-delivered", "session refused the message or is gone")
-                    self._busy_early.discard(m.id)
-            if ok:
-                written += len(msgs)
+        done = 0
+        try:
+            for sid, creds, msgs, stamp in batches:
+                done += 1
+                again = table.get(sid)
+                if again is None or again.status != "idle" or again.last_event_at != stamp:
+                    self._requeue(sid, msgs)
+                    continue
+                try:
+                    ok = self._send(creds[0], creds[1], [m.text for m in msgs])
+                except Exception:
+                    ok = False
+                with self._lock:
+                    self._inflight.discard(sid)
+                    for m in msgs:
+                        if ok:
+                            m.sent_at = now
+                            self._set(m, "sent")
+                            if m.id in self._busy_early:
+                                self._set(m, "delivered")
+                        else:
+                            self._set(m, "not-delivered", "session refused the message or is gone")
+                        self._busy_early.discard(m.id)
+                if ok:
+                    written += len(msgs)
+        finally:
+            for sid, creds, msgs, stamp in batches[done:]:
+                self._requeue(sid, msgs)
         return written
 
     def mark_busy(self, session_id: str) -> None:

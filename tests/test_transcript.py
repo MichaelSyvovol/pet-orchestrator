@@ -52,7 +52,8 @@ def test_blocked_prefix_refused_before_filesystem(monkeypatch, tmp_path):
     def boom(*a, **k):
         raise AssertionError("filesystem touched")
     monkeypatch.setattr("petorch.transcript.os.path.realpath", boom)
-    for p in (r"C:\work\x.jsonl", "c:/WORK/a/b.jsonl", r"C:\work\..\work\x.jsonl", "C:/work"):
+    for p in (r"C:\work\x.jsonl", "c:/WORK/a/b.jsonl", r"C:\work\..\work\x.jsonl", "C:/work",
+              "C:\\work.\\x.jsonl", "C:\\work \\x.jsonl", "C:work\\x.jsonl", "\\work\\x.jsonl", "rel\\x.jsonl"):
         assert allowed_transcript(p, home=tmp_path) is None
 
 

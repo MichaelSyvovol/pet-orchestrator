@@ -2,14 +2,14 @@ import json
 import os
 from pathlib import Path
 
-from petorch.dispatch import BLOCKED, BLOCKED_ROOT, DEVICE, _string_refusal
+from petorch.dispatch import BLOCKED_ROOT, string_refusal
 
 FINAL_MAX = 2000
 TRIM_MARK = " …[trimmed]"
 
 
 def allowed_transcript(path: str, home: Path | None = None) -> Path | None:
-    if not isinstance(path, str) or _string_refusal(path.strip(), BLOCKED_ROOT) in (BLOCKED, DEVICE):
+    if not isinstance(path, str) or string_refusal(path.strip(), BLOCKED_ROOT) is not None:
         return None
     try:
         real = Path(os.path.realpath(path, strict=True))

@@ -145,7 +145,7 @@ def test_pipe_send_against_local_pipe():
 def test_valid_pipe_refuses_dot_names():
     from petorch.msgqueue import valid_pipe
     assert valid_pipe(r"\\.\pipe\claude-x")
-    assert not valid_pipe(r"\\.\pipe\.") and not valid_pipe(r"\\.\pipe\..")
+    assert not valid_pipe(r"\\.\pipe\.") and not valid_pipe(r"\\.\pipe\..") and not valid_pipe(r"\\.\pipe\x.")
 
 
 def test_message_id_redrawn_on_collision(monkeypatch):
@@ -157,6 +157,7 @@ def test_message_id_redrawn_on_collision(monkeypatch):
     assert len(q._msgs) == 2
 
 
+@pytest.mark.skipif(os.name != "nt", reason="pipe_send is Windows-only")
 def test_short_write_is_failed_delivery(monkeypatch):
     class F:
         def __enter__(self): return self
@@ -202,3 +203,65 @@ def test_concurrent_pump_does_not_resend_inflight():
     q.enqueue("s1", "x", "cli")
     q.pump(bg("s1"), set(), False, CREDS)
     assert calls == [["x"]]
+
+
+class BadHistory:
+    def __init__(self, fail_after):
+        self.n, self.fail_after = 0, fail_after
+
+    def append(self, kind, **fields):
+        self.n += 1
+        if self.n > self.fail_after:
+            raise OSError("disk full")
+
+
+@pytest.mark.parametrize("fail_after", [0, 1, 2])
+def test_history_failure_never_strands_messages(fail_after):
+    q = MessageQueue(send=fake, history=BadHistory(fail_after), clock=lambda: 103.0)
+    m = q.enqueue("s1", "x", "cli")
+    q.pump(bg("s1"), set(), False, CREDS)
+    assert q.get(m).state not in ("sending", "queued") and not q._inflight
+    m2 = q.enqueue("s1", "y", "cli")
+    assert q.pump(bg("s1"), set(), False, CREDS) == 1 and q.get(m2).state == "sent"
+
+
+def test_second_message_during_inflight_goes_on_later_pump():
+    calls = []
+    q = MessageQueue(clock=lambda: 103.0)
+
+    def send(s, t, texts):
+        calls.append(texts)
+        if len(calls) == 1:
+            q.enqueue("s1", "second", "cli")
+            assert q.pump(bg("s1"), set(), False, CREDS) == 0
+        return True
+    q._send = send
+    q.enqueue("s1", "first", "cli")
+    assert q.pump(bg("s1"), set(), False, CREDS) == 1 and calls == [["first"]]
+    assert q.pump(bg("s1"), set(), False, CREDS) == 1 and calls == [["first"], ["second"]]
+
+
+def test_send_raising_is_not_delivered_and_unblocks():
+    def boom(*a):
+        raise RuntimeError("x")
+    q = MessageQueue(send=boom, clock=lambda: 103.0)
+    m = q.enqueue("s1", "x", "cli")
+    q.pump(bg("s1"), set(), False, CREDS)
+    assert q.get(m).state == "not-delivered" and not q._inflight
+
+
+def test_session_no_longer_idle_before_send_requeues():
+    agents = [{"sessionId": sid, "id": sid, "kind": "background", "state": "done", "name": "w"} for sid in ("s1", "s2")]
+    table = SessionTable()
+    table.apply_agents(agents, now=100.0)
+    creds = {"s1": CREDS["s1"], "s2": CREDS["s1"]}
+    q = MessageQueue(clock=lambda: 103.0)
+
+    def send(s, tok, texts):
+        table.apply_agents([dict(agents[1], state="working")], now=104.0)
+        return True
+    q._send = send
+    q.enqueue("s1", "a", "cli")
+    m2 = q.enqueue("s2", "b", "cli")
+    assert q.pump(table, set(), False, creds) == 1
+    assert q.get(m2).state == "queued" and not q._inflight
