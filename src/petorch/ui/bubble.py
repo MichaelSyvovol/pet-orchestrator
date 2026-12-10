@@ -10,6 +10,10 @@ _DOT = {"approval": "#e0a000", "auto-skipped": "#888888", "failed": "#d03030",
         "stale": "#a06020", "finished": "#30a050"}
 
 
+def cut(text: str) -> str:
+    return text if len(text) <= DETAIL_MAX else text[:DETAIL_MAX] + "…"
+
+
 def age_text(seconds: float) -> str:
     s = max(0, int(seconds))
     return f"{s}s" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h"
@@ -39,11 +43,10 @@ class ItemView(QFrame):
         super().__init__(parent)
         self._item = item
         lay = QHBoxLayout(self)
-        lay.addWidget(dot_label(_DOT[item.kind]), 0, Qt.AlignTop)
+        lay.addWidget(dot_label(_DOT.get(item.kind, "#888888")), 0, Qt.AlignTop)
         col = QVBoxLayout()
-        self.title = plain_label(item.title)
-        detail = item.detail if len(item.detail) <= DETAIL_MAX else item.detail[:DETAIL_MAX] + "…"
-        self.detail = plain_label(detail)
+        self.title = plain_label(cut(item.title))
+        self.detail = plain_label(cut(item.detail))
         col.addWidget(self.title)
         col.addWidget(self.detail)
         lay.addLayout(col, 1)
@@ -51,16 +54,22 @@ class ItemView(QFrame):
         self.accept = self.skip = None
         if item.kind == "approval" and item.request_id:
             self.accept, self.skip = QPushButton("Accept"), QPushButton("Skip")
-            self.accept.clicked.connect(lambda: self.decided.emit(item.request_id, "accept"))
-            self.skip.clicked.connect(lambda: self.decided.emit(item.request_id, "skip"))
+            self.accept.clicked.connect(lambda: self._decide("accept"))
+            self.skip.clicked.connect(lambda: self._decide("skip"))
             lay.addWidget(self.accept, 0, Qt.AlignTop)
             lay.addWidget(self.skip, 0, Qt.AlignTop)
+
+    def _decide(self, decision: str) -> None:
+        self.accept.setEnabled(False)
+        self.skip.setEnabled(False)
+        self.decided.emit(self._item.request_id, decision)
 
     def click_body(self) -> None:
         self.open_session.emit(self._item.session_id)
 
     def mousePressEvent(self, event):
-        self.click_body()
+        if event.button() == Qt.LeftButton:
+            self.click_body()
 
 
 class Bubble(QWidget):

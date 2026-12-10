@@ -1,6 +1,6 @@
 import time
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from petorch.inbox import InboxItem, order
@@ -21,14 +21,16 @@ class SessionRow(QFrame):
         lay.addWidget(dot_label(_STATUS_DOT.get(s.status, "#888888")))
         self.name = plain_label(s.name + (" (resumed)" if s.resumed else ""))
         lay.addWidget(self.name)
-        lay.addWidget(plain_label(s.cwd), 1)
+        self.cwd = plain_label(s.cwd)
+        lay.addWidget(self.cwd, 1)
         lay.addWidget(plain_label(age_text(clock() - s.last_event_at)))
 
     def click_body(self) -> None:
         self.open_session.emit(self._id)
 
     def mousePressEvent(self, event):
-        self.click_body()
+        if event.button() == Qt.LeftButton:
+            self.click_body()
 
 
 class InboxPanel(QWidget):
@@ -52,6 +54,7 @@ class InboxPanel(QWidget):
     def _clear(container: QWidget, rows: list) -> None:
         for r in rows:
             container.layout().removeWidget(r)
+            r.hide()
             r.deleteLater()
         rows.clear()
 
@@ -74,6 +77,16 @@ class InboxPanel(QWidget):
 
     def row_text(self, i: int) -> str:
         return self._item_rows[i].title.text()
+
+    def item_count(self) -> int:
+        return len(self._item_rows)
+
+    def session_count(self) -> int:
+        return len(self._session_rows)
+
+    def session_texts(self, i: int) -> tuple[str, str]:
+        r = self._session_rows[i]
+        return r.name.text(), r.cwd.text()
 
     def skip_button(self, i: int) -> QPushButton:
         return self._item_rows[i].skip
