@@ -16,6 +16,8 @@ def main(stdin=None, env=os.environ, port=None, config_dir=None) -> int:
         if not token:
             return 0
         body = json.loads(stdin.read())
+        if not isinstance(body, dict):
+            return 0
         for key, var in (("messaging_socket", "CLAUDE_CODE_MESSAGING_SOCKET"),
                          ("messaging_token", "CLAUDE_CODE_MESSAGING_TOKEN")):
             if env.get(var):

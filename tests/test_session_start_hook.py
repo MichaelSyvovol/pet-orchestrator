@@ -28,18 +28,45 @@ def test_garbage_stdin_still_exits_0(tmp_path):
     assert main(stdin=io.StringIO("not json"), env={}, port=1, config_dir=tmp_path) == 0
 
 
+def _record_connections(monkeypatch):
+    import http.client
+    calls = []
+
+    class Fake:
+        def __init__(self, *a, **k):
+            calls.append("connect")
+
+        def request(self, *a, **k):
+            calls.append("request")
+
+        def getresponse(self):
+            raise OSError
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(http.client, "HTTPConnection", Fake)
+    return calls
+
+
 def test_missing_token_file_makes_no_network_call(tmp_path, monkeypatch):
-    import urllib.request
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(AssertionError("net")))
+    calls = _record_connections(monkeypatch)
     assert main(stdin=io.StringIO('{"session_id":"s"}'), env={}, port=1, config_dir=tmp_path) == 0
+    assert calls == []
+
+
+def test_empty_token_file_makes_no_network_call(tmp_path, monkeypatch):
+    calls = _record_connections(monkeypatch)
+    (tmp_path / "hook-token").write_text(" \n", "utf-8")
+    assert main(stdin=io.StringIO('{"session_id":"s"}'), env={}, port=1, config_dir=tmp_path) == 0
+    assert calls == []
 
 
 def test_json_list_stdin_exits_0_without_request(tmp_path, monkeypatch):
-    import http.client
+    calls = _record_connections(monkeypatch)
     (tmp_path / "hook-token").write_text("t", "utf-8")
-    monkeypatch.setattr(http.client.HTTPConnection, "request",
-                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("net")))
     assert main(stdin=io.StringIO("[1]"), env={}, port=1, config_dir=tmp_path) == 0
+    assert calls == []
 
 
 def test_config_dir_matches_app_dirs(monkeypatch, tmp_path):
