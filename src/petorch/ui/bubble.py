@@ -1,3 +1,4 @@
+import re
 import time
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -13,6 +14,10 @@ _DOT = {"approval": "#e0a000", "blocked": "#e0a000", "auto-skipped": "#888888", 
 
 def cut(text: str) -> str:
     return text if len(text) <= DETAIL_MAX else text[:DETAIL_MAX] + "…"
+
+
+def breakable(text: str) -> str:
+    return re.sub(r"\S{20}(?=\S)", lambda m: m.group(0) + "\u200b", text)
 
 
 def age_text(seconds: float) -> str:
@@ -44,15 +49,20 @@ class ItemView(QFrame):
         super().__init__(parent)
         self._item = item
         self._done = False
-        lay = QHBoxLayout(self)
+        outer = QVBoxLayout(self)
+        lay = QHBoxLayout()
+        outer.addLayout(lay)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        outer.addLayout(buttons)
         lay.addWidget(dot_label(_DOT.get(item.kind, "#888888")), 0, Qt.AlignTop)
         col = QVBoxLayout()
         shown = (lambda t: t) if full else cut
-        self.title = plain_label(shown(item.title))
-        self.detail = plain_label(shown(item.detail))
-        if self.title.text() != item.title:
+        self.title = plain_label(breakable(shown(item.title)))
+        self.detail = plain_label(breakable(shown(item.detail)))
+        if shown(item.title) != item.title:
             self.title.setToolTip(item.title)
-        self.folder = plain_label(item.folder)
+        self.folder = plain_label(breakable(item.folder))
         self.folder.setVisible(bool(item.folder))
         col.addWidget(self.title)
         col.addWidget(self.detail)
@@ -64,12 +74,12 @@ class ItemView(QFrame):
             self.accept, self.skip = QPushButton("Accept"), QPushButton("Skip")
             self.accept.clicked.connect(lambda: self._decide("accept"))
             self.skip.clicked.connect(lambda: self._decide("skip"))
-            lay.addWidget(self.accept, 0, Qt.AlignTop)
-            lay.addWidget(self.skip, 0, Qt.AlignTop)
+            buttons.addWidget(self.accept)
+            buttons.addWidget(self.skip)
         else:
             self.open = QPushButton("Open")
             self.open.clicked.connect(self.click_body)
-            lay.addWidget(self.open, 0, Qt.AlignTop)
+            buttons.addWidget(self.open)
 
     def _set_buttons(self, enabled: bool) -> None:
         self.accept.setEnabled(enabled)

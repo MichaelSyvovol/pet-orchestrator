@@ -30,7 +30,7 @@ def test_no_buttons_for_finished(app):
 
 def test_bubble_detail_cut(app):
     b = Bubble(); b.show_items([InboxItem("failed", "a", "t", "x" * 300, 1)])
-    assert len(b.detail_text()) == 121
+    assert len(b.detail_text().replace("\u200b", "")) == 121
 
 
 def test_bubble_empty_hides(app):
@@ -180,3 +180,22 @@ def test_panel_scrolls_has_empty_state_and_is_tool_window(app):
     assert p.empty.isHidden() and p.item_count() == 1
     p.set_items([])
     assert not p.empty.isHidden() and p.item_count() == 0
+
+
+def test_unbroken_text_keeps_buttons_inside_the_viewport(app):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+    cmd = "x" * 600
+    path = "D:\\projects\\pet-orchestrator\\src\\petorch\\ui\\inbox_x.py"
+    assert len(path) == 54 and " " not in path
+    p = InboxPanel(guard_ms=0)
+    p.set_items([InboxItem("approval", "s1", cmd, "", 1.0, "r1"), InboxItem("approval", "s2", path, "", 2.0, "r2")])
+    p.show(); QApplication.processEvents()
+    try:
+        viewport = p._inbox.parentWidget()
+        for i in range(2):
+            btn = p.accept_button(i)
+            assert 0 < btn.mapTo(viewport, QPoint(btn.width(), 0)).x() <= viewport.width()
+        assert p.row_text(0).replace("\u200b", "") == cmd and p.row_text(1).replace("\u200b", "") == path
+    finally:
+        p.hide()
