@@ -50,7 +50,7 @@ def _is_device(s: str) -> bool:
     return s.replace("/", "\\").startswith("\\\\")
 
 
-def _string_refusal(s: str, blocked: PureWindowsPath) -> str | None:
+def string_refusal(s: str, blocked: PureWindowsPath) -> str | None:
     if _is_device(s):
         return DEVICE
     norm = ntpath.normpath(s)
@@ -69,7 +69,7 @@ def resolve_cwd(cwd: str, root: Path | None = None, blocked: PureWindowsPath | N
     root = WORK_ROOT if root is None else root
     blocked = BLOCKED_ROOT if blocked is None else PureWindowsPath(blocked)
     s = cwd.strip()
-    if msg := _string_refusal(s, blocked):
+    if msg := string_refusal(s, blocked):
         raise Refused(msg)
     try:
         r = realpath(s, strict=True)
@@ -248,7 +248,7 @@ class Dispatcher:
 
         blocked = BLOCKED_ROOT if self.blocked is None else PureWindowsPath(self.blocked)
         mine = top(cwd)
-        return mine is not None and any(c and _string_refusal(c, blocked) is None and top(c) == mine for c in others)
+        return mine is not None and any(c and string_refusal(c, blocked) is None and top(c) == mine for c in others)
 
     def _fail(self, launch: Launch, message: str) -> DispatchResult:
         with self._lock:

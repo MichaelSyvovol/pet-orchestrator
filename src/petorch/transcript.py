@@ -2,11 +2,15 @@ import json
 import os
 from pathlib import Path
 
+from petorch.dispatch import BLOCKED_ROOT, string_refusal
+
 FINAL_MAX = 2000
 TRIM_MARK = " …[trimmed]"
 
 
 def allowed_transcript(path: str, home: Path | None = None) -> Path | None:
+    if not isinstance(path, str) or string_refusal(path.strip(), BLOCKED_ROOT) is not None:
+        return None
     try:
         real = Path(os.path.realpath(path, strict=True))
     except (OSError, ValueError):
@@ -50,7 +54,7 @@ def last_assistant_text(path: Path, max_chars: int = FINAL_MAX, tail_bytes: int 
             continue
         try:
             obj = json.loads(raw.decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         text = _text_of(obj)
         if text is not None:
