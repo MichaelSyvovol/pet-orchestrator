@@ -199,3 +199,12 @@ def test_unbroken_text_keeps_buttons_inside_the_viewport(app):
         assert p.row_text(0).replace("\u200b", "") == cmd and p.row_text(1).replace("\u200b", "") == path
     finally:
         p.hide()
+
+
+def test_item_buttons_never_take_focus(app):
+    from PySide6.QtCore import Qt
+    b = Bubble(guard_ms=0); b.show_items([InboxItem("approval", "s1", "t", "", 1.0, "r1")])
+    p = InboxPanel(guard_ms=0); p.set_items([InboxItem("approval", "s1", "t", "", 1.0, "r1"),
+                                             InboxItem("failed", "s2", "f", "", 2.0)])
+    buttons = [b.accept_button(), b.skip_button(), p.accept_button(0), p.skip_button(0), p._item_rows[1].open]
+    assert all(x.focusPolicy() == Qt.NoFocus for x in buttons)

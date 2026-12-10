@@ -80,6 +80,9 @@ class ItemView(QFrame):
             self.open = QPushButton("Open")
             self.open.clicked.connect(self.click_body)
             buttons.addWidget(self.open)
+        for b in (self.accept, self.skip, self.open):
+            if b:
+                b.setFocusPolicy(Qt.NoFocus)
 
     def _set_buttons(self, enabled: bool) -> None:
         self.accept.setEnabled(enabled)
