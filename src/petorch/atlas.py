@@ -25,14 +25,20 @@ class Atlas:
     rows: dict[str, Row]
 
 
+def _count(v, minimum: int) -> int:
+    if type(v) is not int or v < minimum:
+        raise ValueError(f"expected an integer >= {minimum}, got {v!r}")
+    return v
+
+
 def load_atlas(meta: Path, sheet: Path) -> Atlas:
     if not sheet.is_file():
         raise AtlasError(f"sheet not found: {sheet}")
     try:
         data = json.loads(meta.read_text(encoding="utf-8"))
         a = data["atlas"]
-        rows = {r["state"]: Row(r["state"], r["row"], r["frames"]) for r in data["rows"]}
-        return Atlas(sheet, a["columns"], a["cell_width"], a["cell_height"], rows)
+        rows = {r["state"]: Row(r["state"], _count(r["row"], 0), _count(r["frames"], 1)) for r in data["rows"]}
+        return Atlas(sheet, _count(a["columns"], 1), _count(a["cell_width"], 1), _count(a["cell_height"], 1), rows)
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise AtlasError(f"bad atlas metadata {meta}: {e!r}") from e
 

@@ -11,7 +11,7 @@ from petorch import focus
 from petorch.approvals import ApprovalQueue
 from petorch.atlas import AnimationSet, AtlasError, load_atlas
 from petorch.broker import Broker
-from petorch.config import app_dirs, hook_token, load_settings, save_window_pos
+from petorch.config import Settings, app_dirs, hook_token, load_settings, save_window_pos
 from petorch.history import History
 from petorch.hotkey import register_hotkey
 from petorch.sessions import AgentsError, SessionTable, read_agents
@@ -29,6 +29,19 @@ log = logging.getLogger(__name__)
 class _Bridge(QObject):
     changed = Signal()  # emitted from broker handler threads, delivered on the Qt thread
     polled = Signal(object, object)  # (entries | None, error | None)
+
+
+def load_animations(s: Settings) -> tuple[AnimationSet | None, list[str]]:
+    try:
+        base = load_atlas(s.pet_meta, s.pet_sheet)
+    except AtlasError as e:
+        return None, [str(e)]
+    if not (s.extra_meta and s.extra_sheet):
+        return AnimationSet(base), []
+    try:
+        return AnimationSet(base, load_atlas(s.extra_meta, s.extra_sheet)), []
+    except AtlasError as e:
+        return AnimationSet(base), [str(e)]
 
 
 class PetApp:
@@ -54,13 +67,7 @@ class PetApp:
         self.bridge.changed.connect(self.refresh, Qt.QueuedConnection)
         self.bridge.polled.connect(self._apply_poll, Qt.QueuedConnection)
 
-        animations, atlas_error = None, None
-        try:
-            base = load_atlas(s.pet_meta, s.pet_sheet)
-            extra = load_atlas(s.extra_meta, s.extra_sheet) if s.extra_meta and s.extra_sheet else None
-            animations = AnimationSet(base, extra)
-        except AtlasError as e:
-            atlas_error = str(e)
+        animations, atlas_errors = load_animations(s)
         self.pet = PetWindow(SpriteView(animations, s.scale), s)
         self.pet.moved.connect(self._moved)
         self.pet.relocated.connect(self._place_bubble)
@@ -80,8 +87,7 @@ class PetApp:
         self.tray.show_action.triggered.connect(self.pet.show)
         self.tray.quit_action.triggered.connect(self.quit)
         self.tray.show()
-        if atlas_error:
-            self.errors.append(atlas_error)
+        self.errors.extend(atlas_errors)
 
         self.approvals.on_change = self.bridge.changed.emit
         self.broker: Broker | None = None
