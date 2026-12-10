@@ -40,3 +40,12 @@ def test_items_carry_cwd_basename():
                     {"sessionId": "s2", "kind": "background", "state": "busy", "cwd": "D:/x/other/"}], now=5.0)
     q.create("s2", "Bash", {"command": "ls"})
     assert {(i.session_id, i.folder) for i in build_inbox_items(t, q, now=6.0)} == {("s1", "proj"), ("s2", "other")}
+
+
+def test_blocked_item_age_starts_when_session_got_blocked():
+    t, q = SessionTable(), ApprovalQueue(clock=lambda: 0.0)
+    t.apply_agents([{"sessionId": "s1", "kind": "background", "state": "working"}], now=1.0)
+    t.apply_agents([{"sessionId": "s1", "kind": "background", "state": "blocked"}], now=5.0)
+    t.apply_agents([{"sessionId": "s1", "kind": "background", "state": "blocked"}], now=50.0)
+    [item] = build_inbox_items(t, q, now=200.0)
+    assert item.created_at == 5.0

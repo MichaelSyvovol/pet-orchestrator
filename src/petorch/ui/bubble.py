@@ -22,7 +22,7 @@ def breakable(text: str) -> str:
 
 def age_text(seconds: float) -> str:
     s = max(0, int(seconds))
-    return f"{s}s" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h"
+    return "<1m" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h"
 
 
 def plain_label(text: str = "") -> QLabel:

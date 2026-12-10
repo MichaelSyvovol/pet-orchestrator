@@ -75,7 +75,7 @@ def test_panel_orders_approval_first(app):
 
 
 def test_age_text_with_clock(app):
-    assert [age_text(x) for x in (5, 180, 7200)] == ["5s", "3m", "2h"]
+    assert [age_text(x) for x in (0, 5, 59, 60, 180, 7200)] == ["<1m", "<1m", "<1m", "1m", "3m", "2h"]
     b = Bubble(clock=lambda: 100.0); b.show_items([InboxItem("failed", "a", "t", "", 40.0)])
     ages = [l.text() for l in b.findChildren(QLabel)]
     assert "1m" in ages
