@@ -3,6 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from petorch.config import Settings, app_dirs, hook_token, load_settings, save_setting, save_settings
+from petorch.reactions import DEFAULT_TEST_PATTERNS
 
 
 def test_defaults_when_file_missing(tmp_path):
@@ -119,3 +120,12 @@ def test_save_setting_keeps_other_keys(tmp_path):
     raw = json.loads(p.read_text("utf-8")); assert raw == {"future": 1, "scale": 0.75, "daily_cost_warn_usd": 7.5}
     assert load_settings(p).daily_cost_warn_usd == 7.5
     p.write_text("{bad", "utf-8"); assert not save_setting(p, "worker_cap", 5) and p.read_text("utf-8") == "{bad"
+
+
+def test_test_patterns_setting(tmp_path):
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"test_patterns": [r"\bmake check\b"]}), "utf-8")
+    assert load_settings(p).test_patterns == (r"\bmake check\b",)
+    for bad in ([], ["("], "pytest", [1]):
+        p.write_text(json.dumps({"test_patterns": bad}), "utf-8"); errors = []
+        assert load_settings(p, errors).test_patterns == DEFAULT_TEST_PATTERNS and errors

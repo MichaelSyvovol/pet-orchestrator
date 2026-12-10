@@ -2,31 +2,12 @@ import json
 import logging
 from types import SimpleNamespace
 
-import pytest
 from PySide6.QtCore import QPoint, Qt
 
 from conftest import post
 from petorch import app as app_mod
 from petorch.approvals import ApprovalQueue
 from petorch.sessions import HookEvent, SessionTable
-
-
-@pytest.fixture
-def pet_app(app, tmp_path, monkeypatch):
-    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
-    cfg = tmp_path / "roaming" / "pet-orchestrator"
-    cfg.mkdir(parents=True)
-    (cfg / "config.json").write_text(json.dumps({"port": 0, "pet_meta": str(tmp_path / "none.json"),
-                                                  "pet_sheet": str(tmp_path / "none.png"), "scale": 99}), "utf-8")
-    monkeypatch.setattr(app_mod, "register_hotkey", lambda spec, cb: True)
-    monkeypatch.setattr(app_mod, "read_agents", lambda: [])
-    a = app_mod.PetApp(app)
-    yield a
-    a.timer.stop()
-    a.shutdown()
-    for w in (a.pet, a.bubble, a.panel):
-        w.hide()
 
 
 def test_badge_counts_inbox_items(pet_app):

@@ -31,6 +31,7 @@ class Broker:
         self.port, self._timeout_s, self._on_change = port, approval_timeout_s, on_change
         self.messaging: dict[str, tuple[str, str]] = {}
         self.forbidden = 0
+        self.on_hook: Callable[[HookEvent], None] | None = None
         self._stopping = threading.Event()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -127,7 +128,13 @@ class Broker:
                 if event == "PermissionRequest" and broker._stopping.is_set():
                     return self._reply(503)
                 cwd, tool = str(body.get("cwd", "")), body.get("tool_name")
-                broker.table.apply_hook(HookEvent(event, sid, cwd, body, time.time()))
+                ev = HookEvent(event, sid, cwd, body, time.time())
+                broker.table.apply_hook(ev)
+                if broker.on_hook:
+                    try:
+                        broker.on_hook(ev)
+                    except Exception as e:
+                        log.warning("broker on_hook failed: %s", type(e).__name__)
                 broker.history.append("hook", event=event, session_id=sid, cwd=cwd, tool_name=tool)
                 if event in _ANSWERED_ELSEWHERE:
                     broker.approvals.resolve_session(sid)
