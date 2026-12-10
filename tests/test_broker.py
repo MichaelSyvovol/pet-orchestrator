@@ -385,8 +385,10 @@ def test_unknown_token_refused_and_hooks_need_owner(full_broker):
     assert post(b, "/api/nope/decide", {"request_id": "x", "decision": "accept", "by": "cli"}).status == 403
     assert post(b, f"/api/{b.telegram_token}x/pause", {"paused": True, "by": "cli"}).status == 403 and not b.paused
     assert get(b, "/api/nope/info").status == 403
+    assert b.forbidden == 3
     for tok in (b.orchestrator_token, b.telegram_token):
         assert post(b, f"/h/{tok}/Stop", {"session_id": "s1", "cwd": "x"}).status == 403
         assert get(b, f"/api/{tok}/info").json() == {"paused": False, "workers": 0, "cap": 20}
-    assert b.table.sessions() == []
+    assert b.table.sessions() == [] and b.forbidden == 3
+    assert post(b, "/h/nope/Stop", {"session_id": "s1", "cwd": "x"}).status == 403 and b.forbidden == 4
 

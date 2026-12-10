@@ -60,6 +60,20 @@ def test_petctl_piped_output_is_utf8(broker, monkeypatch, tmp_path):
     assert r.returncode == 0 and r"D:\робота" in r.stdout.decode("utf-8")
 
 
+def test_petctl_empty_env_token_never_falls_back_to_owner_file(broker, monkeypatch, tmp_path, capsys):
+    _setup(tmp_path, monkeypatch, broker.port)
+    held = start_permission_request_in_thread(broker, "s1", "git push")
+    wait_until(lambda: broker.approvals.pending())
+    rid = broker.approvals.pending()[0].request_id
+    for empty in ("", "   "):
+        monkeypatch.setenv("PETORCH_TOKEN", empty)
+        assert petctl.main(["decide", rid, "accept"]) == 1 and capsys.readouterr().out.strip() == "pet is not running"
+    assert [a.request_id for a in broker.approvals.pending()] == [rid]
+    monkeypatch.delenv("PETORCH_TOKEN")
+    assert petctl.main(["decide", rid, "skip"]) == 0
+    held()
+
+
 def test_petctl_new_commands(full_broker, monkeypatch, tmp_path, capsys):
     _setup(tmp_path, monkeypatch, full_broker.port)
     assert petctl.main(["pause"]) == 0 and "paused" in capsys.readouterr().out and full_broker.paused
@@ -118,8 +132,7 @@ def test_petctl_uses_role_token_from_env(full_broker, monkeypatch, tmp_path, cap
     assert petctl.main(["resume", "--by", "cli"]) == 1 and full_broker.paused
     assert petctl.main(["decide", rid, "skip", "--by", "telegram"]) == 0
     assert held().json()["hookSpecificOutput"]["decision"]["behavior"] == "deny"
-    monkeypatch.setenv("PETORCH_TOKEN", "")
-    assert petctl.main(["status"]) == 1
+    assert petctl.main(["decide", rid, "accept", "--by", "mallory"]) == 2
     out = capsys.readouterr().out + caplog.text
     text = "".join(p.read_text("utf-8") for p in tmp_path.glob("history-*.jsonl"))
     for secret in (orch, tg):

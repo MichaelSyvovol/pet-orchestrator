@@ -188,7 +188,7 @@ class Broker:
                     is_permission = kind == "h" and name == "PermissionRequest"
                     role = broker._role(token)
                     if role is None or (kind == "h" and role != "owner"):
-                        broker.forbidden += 1
+                        broker.forbidden += role is None
                         self.close_connection = True
                         return self._reply(403, {})
                     if kind == "h":

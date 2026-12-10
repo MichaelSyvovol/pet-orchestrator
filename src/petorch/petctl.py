@@ -10,6 +10,7 @@ from petorch.config import app_dirs, load_settings
 
 NOT_RUNNING = "pet is not running"
 LAUNCH_TIMEOUT_S = 90
+BY = ("pet", "cli", "telegram")
 
 
 def _call(base: str, path: str, body: dict | None = None):
@@ -32,10 +33,10 @@ def _parser() -> argparse.ArgumentParser:
     decide = sub.add_parser("decide")
     decide.add_argument("id")
     decide.add_argument("decision", choices=("accept", "skip"))
-    decide.add_argument("--by", default="cli")
+    decide.add_argument("--by", default="cli", choices=BY)
     cancel = sub.add_parser("cancel")
     cancel.add_argument("id")
-    cancel.add_argument("--by", default="cli")
+    cancel.add_argument("--by", default="cli", choices=BY)
     dispatch = sub.add_parser("dispatch")
     for field in ("task", "model", "cwd", "reason"):
         dispatch.add_argument(f"--{field}", required=True)
@@ -46,7 +47,7 @@ def _parser() -> argparse.ArgumentParser:
     message.add_argument("text")
     sub.add_parser("final").add_argument("session_id")
     for name in ("pause", "resume"):
-        sub.add_parser(name).add_argument("--by", default="cli")
+        sub.add_parser(name).add_argument("--by", default="cli", choices=BY)
     return p
 
 
@@ -102,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if e.code == 0 else 2
     d = app_dirs().config_dir
     token = os.environ.get("PETORCH_TOKEN", "").strip()
-    if not token:
+    if "PETORCH_TOKEN" not in os.environ:
         try:
             token = (d / "hook-token").read_text(encoding="utf-8").strip()
         except OSError:
