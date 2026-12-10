@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import secrets
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
@@ -41,6 +42,12 @@ class Settings:
     sleep_end_hour: int = 7
     sleep_idle_minutes: int = 30
     window_pos: tuple[int, int] | None = None
+    orchestrator_model: str = "fable"
+    fallback_model: str = "opus"
+    worker_cap: int = 20
+    daily_cost_warn_usd: float | None = None
+    telegram_alerts: bool = True
+    telegram_inbound: bool = False
 
 
 def _num(v):
@@ -63,6 +70,14 @@ def _pos(v):
     return isinstance(v, (list, tuple)) and len(v) == 2 and all(map(_int, v))
 
 
+def _model(v):
+    return isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}", v) is not None
+
+
+def _bool(v):
+    return isinstance(v, bool)
+
+
 _PATH_FIELDS = {"pet_meta", "pet_sheet", "extra_meta", "extra_sheet"}
 _CHECKS = {
     "pet_meta": lambda v: isinstance(v, str),
@@ -80,6 +95,12 @@ _CHECKS = {
     "sleep_end_hour": _int_in(0, 23),
     "sleep_idle_minutes": _int_in(1, 1440),
     "window_pos": lambda v: v is None or _pos(v),
+    "orchestrator_model": _model,
+    "fallback_model": _model,
+    "worker_cap": _int_in(1, 100),
+    "daily_cost_warn_usd": lambda v: v is None or _num_in(0.5, 10000)(v),
+    "telegram_alerts": _bool,
+    "telegram_inbound": _bool,
 }
 
 
@@ -132,8 +153,8 @@ def hook_token(config_dir: Path) -> str:
     return token
 
 
-def save_window_pos(path: Path, pos: tuple[int, int]) -> bool:
-    """Set only window_pos in the raw JSON; never overwrite a file we cannot parse."""
+def save_setting(path: Path, key: str, value) -> bool:
+    """Set only one key in the raw JSON; never overwrite a file we cannot parse."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -142,7 +163,7 @@ def save_window_pos(path: Path, pos: tuple[int, int]) -> bool:
         return False
     if not isinstance(raw, dict):
         return False
-    raw["window_pos"] = list(pos)
+    raw[key] = value
     tmp = path.with_name(path.name + ".tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -152,3 +173,7 @@ def save_window_pos(path: Path, pos: tuple[int, int]) -> bool:
         tmp.unlink(missing_ok=True)
         return False
     return True
+
+
+def save_window_pos(path: Path, pos: tuple[int, int]) -> bool:
+    return save_setting(path, "window_pos", list(pos))
