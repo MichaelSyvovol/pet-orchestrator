@@ -26,8 +26,8 @@ def app_dirs(env: Mapping[str, str] = os.environ) -> AppDirs:
 
 @dataclass(frozen=True)
 class Settings:
-    pet_meta: Path = Path(r"D:\work\pet-run-kumamon\pet_request.json")
-    pet_sheet: Path = Path(r"D:\work\pet-run-kumamon\final\spritesheet-extended.png")
+    pet_meta: Path = Path(r"D:\work\assets\pet-run-kumamon\pet_request.json")
+    pet_sheet: Path = Path(r"D:\work\assets\pet-run-kumamon\final\spritesheet-extended.png")
     extra_meta: Path | None = None
     extra_sheet: Path | None = None
     scale: float = 0.5
