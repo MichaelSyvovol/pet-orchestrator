@@ -2,7 +2,7 @@ from petorch.hook_settings import hooks_snippet
 
 
 def test_snippet_shape():
-    s = hooks_snippet(47823, "TOK", r"D:\work\pet-orchestrator\.venv\Scripts\python.exe", r"D:\x\s.py")["hooks"]
+    s = hooks_snippet(47823, "TOK", r"C:\py\python.exe", r"D:\x\s.py")["hooks"]
     assert set(s) == {"SessionStart", "UserPromptSubmit", "Notification", "Stop", "StopFailure",
                       "PermissionRequest", "PermissionDenied", "PostToolUse", "PostToolUseFailure", "SessionEnd"}
     assert "PreToolUse" not in s
