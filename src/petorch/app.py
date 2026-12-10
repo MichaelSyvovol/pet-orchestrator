@@ -24,6 +24,7 @@ from petorch.ui.sprite import SpriteView
 from petorch.ui.tray import Tray
 
 log = logging.getLogger(__name__)
+TOKEN_MISMATCH = "hook token mismatch — re-run python -m petorch.hook_settings"
 
 
 class _Bridge(QObject):
@@ -159,12 +160,14 @@ class PetApp:
             state = aggregate(sessions, len(pending), len(self.tracker.finished), datetime.now(), self._idle_since,
                               s.sleep_start_hour, s.sleep_end_hour, s.sleep_idle_minutes)
             self.pet.sprite.set_state(state)
-        self.pet.set_badge(len(pending))
+        self.pet.set_badge(len(items))
         self.bubble.show_items(items)
         self._place_bubble()
         self.panel.set_items(items)
         self.panel.set_sessions(sessions)
         err = [*self.errors, *([self.table.last_error] if self.table.last_error else [])]
+        if self.broker and self.broker.forbidden:
+            err.append(TOKEN_MISMATCH)
         self.tray.set_error("; ".join(err) or None)
 
     def open_inbox(self) -> None:

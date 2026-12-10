@@ -28,6 +28,7 @@ class Broker:
         self._token, self.table, self.approvals, self.history = token, table, approvals, history
         self.port, self._timeout_s, self._on_change = port, approval_timeout_s, on_change
         self.messaging: dict[str, tuple[str, str]] = {}
+        self.forbidden = 0
         self._stopping = threading.Event()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -69,6 +70,7 @@ class Broker:
                     _, kind, token, name = parts
                     is_permission = kind == "h" and name == "PermissionRequest"
                     if not hmac.compare_digest(token.encode("utf-8"), broker._token.encode("utf-8")):
+                        broker.forbidden += 1
                         self.close_connection = True
                         return self._reply(403, {})
                     if method == "GET":

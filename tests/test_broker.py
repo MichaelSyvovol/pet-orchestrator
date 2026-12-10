@@ -11,7 +11,10 @@ from petorch.sessions import HookEvent, SessionTable
 
 
 def test_wrong_token_403(broker):
+    assert broker.forbidden == 0
     assert post(broker, "/h/wrong/Stop", {"session_id": "s1", "cwd": "x"}).status == 403
+    assert get(broker, "/api/wrong/sessions").status == 403
+    assert broker.forbidden == 2
 
 
 def test_hook_updates_table(broker):
