@@ -51,7 +51,8 @@ def parse_agents_json(text: str) -> list[dict]:
 
 def read_agents(run: Callable = subprocess.run) -> list[dict]:
     try:
-        r = run(["claude", "agents", "--json"], capture_output=True, encoding="utf-8", errors="replace", timeout=10)
+        r = run(["claude", "agents", "--json"], capture_output=True, encoding="utf-8", errors="replace", timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired) as e:
         raise AgentsError(f"claude agents failed: {e!r}") from e
     if r.returncode != 0:

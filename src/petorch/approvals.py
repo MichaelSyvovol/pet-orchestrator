@@ -105,6 +105,10 @@ class ApprovalQueue:
             self._changed()
         return out
 
+    def auto_skipped(self) -> list[Approval]:
+        with self._cond:
+            return [a for a in self._items.values() if a.decided_by == "timeout"]
+
     def resolve_session(self, session_id: str) -> list[Approval]:
         with self._cond:
             out = [a for a in self._items.values() if a.session_id == session_id and a.decided_by is None]

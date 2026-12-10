@@ -108,3 +108,12 @@ def test_concurrent_hooks():
     ts = [threading.Thread(target=work, args=(i,)) for i in range(6)]
     [x.start() for x in ts]; [x.join() for x in ts]
     assert errors == [] and len(t.sessions()) == 7
+
+
+def test_read_agents_hides_console_window():
+    import subprocess
+    seen = {}
+    def run(*a, **k):
+        seen.update(k); return CompletedProcess([], 0, "[]", "")
+    read_agents(run=run)
+    assert seen["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)
