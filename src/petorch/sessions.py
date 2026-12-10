@@ -1,0 +1,116 @@
+import json
+import subprocess
+from dataclasses import dataclass
+from typing import Callable, Literal
+
+Status = Literal["busy", "idle", "blocked", "waiting-approval", "failed", "done"]
+
+_HOOK_STATUS = {"UserPromptSubmit": "busy", "PermissionRequest": "waiting-approval", "Stop": "idle",
+                "StopFailure": "failed", "SessionEnd": "done"}
+_HOOK_GRACE_S = 10
+
+
+@dataclass
+class Session:
+    session_id: str
+    name: str
+    cwd: str
+    kind: str
+    pid: int | None
+    bg_id: str | None
+    status: Status
+    last_event_at: float
+    last_line: str = ""
+    resumed: bool = False
+
+
+@dataclass(frozen=True)
+class HookEvent:
+    event: str
+    session_id: str
+    cwd: str
+    payload: dict
+    received_at: float
+
+
+class AgentsError(Exception):
+    pass
+
+
+def parse_agents_json(text: str) -> list[dict]:
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise AgentsError(f"bad agents JSON: {e}") from e
+    if not isinstance(data, list):
+        raise AgentsError("agents JSON is not a list")
+    return data
+
+
+def read_agents(run: Callable = subprocess.run) -> list[dict]:
+    try:
+        r = run(["claude", "agents", "--json"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise AgentsError(f"claude agents failed: {e!r}") from e
+    if r.returncode != 0:
+        raise AgentsError(f"claude agents exit {r.returncode}: {r.stderr.strip()}")
+    return parse_agents_json(r.stdout)
+
+
+class SessionTable:
+    def __init__(self) -> None:
+        self._rows: dict[str, Session] = {}
+        self._polled: dict[str, str] = {}  # last status the poll reported, so hooks are not overwritten
+        self._hook_at: dict[str, float] = {}
+        self.last_error: str | None = None
+
+    def apply_agents(self, entries: list[dict], now: float) -> None:
+        self.last_error = None
+        seen: set[str] = set()
+        for e in sorted(entries, key=lambda e: e.get("kind") == "interactive"):  # interactive wins on merge
+            sid = e["sessionId"]
+            seen.add(sid)
+            status = "blocked" if e.get("state") == "blocked" else e.get("status") or e.get("state") or "idle"
+            row = self._rows.get(sid)
+            if row is None:
+                row = self._rows[sid] = Session(sid, "", "", e.get("kind", "unknown"), None, None, status, now)
+                self._polled[sid] = status
+            elif self._polled.get(sid) != status:
+                row.status, row.last_event_at = status, now
+                self._polled[sid] = status
+            row.name, row.cwd = e.get("name", row.name), e.get("cwd", row.cwd)
+            if e.get("kind") == "interactive":
+                row.kind, row.pid = "interactive", e.get("pid")
+            else:
+                row.bg_id = e.get("id")
+                if row.kind == "unknown":
+                    row.kind = e.get("kind", "background")
+        for sid in list(self._rows):
+            if sid not in seen and now - self._hook_at.get(sid, float("-inf")) > _HOOK_GRACE_S:
+                del self._rows[sid]
+                self._polled.pop(sid, None)
+                self._hook_at.pop(sid, None)
+
+    def apply_error(self, message: str) -> None:
+        self.last_error = message
+
+    def apply_hook(self, ev: HookEvent) -> None:
+        status = _HOOK_STATUS.get(ev.event)
+        if ev.event == "Notification" and ev.payload.get("notification_type") == "permission_prompt":
+            status = "waiting-approval"
+        if status is None:
+            return
+        row = self._rows.get(ev.session_id)
+        if row is None:
+            row = self._rows[ev.session_id] = Session(ev.session_id, "", ev.cwd, "unknown", None, None, status, ev.received_at)
+        row.status, row.last_event_at = status, ev.received_at
+        self._hook_at[ev.session_id] = ev.received_at
+
+    def sessions(self) -> list[Session]:
+        return list(self._rows.values())
+
+    def get(self, session_id: str) -> Session | None:
+        return self._rows.get(session_id)
+
+    def stale(self, now: float, minutes: int) -> list[Session]:
+        return [s for s in self._rows.values() if s.status == "busy" and now - s.last_event_at > minutes * 60]

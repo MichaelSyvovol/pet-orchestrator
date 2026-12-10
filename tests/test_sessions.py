@@ -1,0 +1,61 @@
+from subprocess import CompletedProcess
+
+import pytest
+
+from petorch.sessions import AgentsError, HookEvent, SessionTable, parse_agents_json, read_agents
+
+
+def test_parse_and_merge(fixtures):
+    t = SessionTable(); t.apply_agents(parse_agents_json((fixtures / "agents.json").read_text("utf-8")), now=100)
+    merged = t.get("15baea21-d861-4d92-9bfc-d20224acc56a")
+    assert merged.pid == 14300 and merged.bg_id == "15baea21"
+    assert len(t.sessions()) == 6  # 7 entries, one merged pair
+
+
+def test_hook_transitions():
+    t = SessionTable()
+    for ev, want in [("UserPromptSubmit", "busy"), ("PermissionRequest", "waiting-approval"),
+                     ("Stop", "idle"), ("StopFailure", "failed"), ("SessionEnd", "done")]:
+        t.apply_hook(HookEvent(ev, "s1", r"D:\work", {}, 1.0)); assert t.get("s1").status == want
+
+
+def test_notification_permission_prompt_only():
+    t = SessionTable()
+    t.apply_hook(HookEvent("Notification", "s1", "x", {"notification_type": "idle_prompt"}, 1.0))
+    assert t.get("s1") is None
+    t.apply_hook(HookEvent("Notification", "s1", "x", {"notification_type": "permission_prompt"}, 2.0))
+    assert t.get("s1").status == "waiting-approval" and t.get("s1").kind == "unknown"
+
+
+def test_agents_error_keeps_rows(fixtures):
+    t = SessionTable(); t.apply_agents(parse_agents_json((fixtures / "agents.json").read_text("utf-8")), now=1)
+    t.apply_error("claude not found")
+    assert len(t.sessions()) == 6 and t.last_error == "claude not found"
+
+
+@pytest.mark.parametrize("result", [FileNotFoundError(), CompletedProcess([], 1, "", "boom"), CompletedProcess([], 0, "garbage", "")])
+def test_read_agents_raises_agents_error(result):
+    def run(*a, **k):
+        if isinstance(result, Exception): raise result
+        return result
+    with pytest.raises(AgentsError): read_agents(run=run)
+
+
+def test_stale():
+    t = SessionTable(); t.apply_hook(HookEvent("UserPromptSubmit", "s1", "x", {}, 0.0))
+    assert [s.session_id for s in t.stale(now=16 * 60, minutes=15)] == ["s1"]
+    assert t.stale(now=14 * 60, minutes=15) == []
+
+
+def test_dropped_after_poll_unless_recent_hook():
+    t = SessionTable(); t.apply_hook(HookEvent("UserPromptSubmit", "s1", "x", {}, 95.0))
+    t.apply_agents([], now=100); assert t.get("s1") is not None
+    t.apply_agents([], now=200); assert t.get("s1") is None
+
+
+def test_last_event_changes_only_on_status_change(fixtures):
+    entries = parse_agents_json((fixtures / "agents.json").read_text("utf-8"))
+    t = SessionTable(); t.apply_agents(entries, now=100); t.apply_agents(entries, now=200)
+    assert t.get("a1b2c3d4-0000-4111-8222-333344445555").last_event_at == 100
+    entries[4]["status"] = "idle"; t.apply_agents(entries, now=300)
+    assert t.get("a1b2c3d4-0000-4111-8222-333344445555").last_event_at == 300
