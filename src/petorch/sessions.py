@@ -64,7 +64,7 @@ class SessionTable:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._rows: dict[str, Session] = {}
-        self._polled: dict[str, str] = {}  # last status the poll reported, so hooks are not overwritten
+        self._polled: dict[str, str] = {}
         self._hook_at: dict[str, float] = {}
         self.last_error: str | None = None
 

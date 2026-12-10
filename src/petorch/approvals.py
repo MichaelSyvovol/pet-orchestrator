@@ -28,7 +28,7 @@ class Approval:
     created_at: float
     expires_at: float
     decision: Literal["accept", "skip"] | None = None
-    decided_by: str | None = None  # set once resolved, even when decision stays None
+    decided_by: str | None = None
 
 
 def action_text(tool_name: str, tool_input: dict) -> str:

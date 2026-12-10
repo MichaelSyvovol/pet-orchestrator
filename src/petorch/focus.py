@@ -6,6 +6,9 @@ from typing import Callable, Literal
 
 from petorch.sessions import Session
 
+TH32CS_SNAPPROCESS = 0x2
+SW_RESTORE = 9
+
 
 def find_window_owner(pid: int, parents: dict[int, int], window_pids: set[int]) -> int | None:
     seen: set[int] = set()
@@ -31,7 +34,7 @@ class _PROCESSENTRY32W(ctypes.Structure):
 def _parents() -> dict[int, int]:
     k32 = ctypes.windll.kernel32
     k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    snap = k32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     out: dict[int, int] = {}
     try:
         e = _PROCESSENTRY32W()
@@ -74,10 +77,9 @@ def focus_pid(pid: int) -> bool:
         u32 = ctypes.windll.user32
         hwnd = wins[owner]
         if u32.IsIconic(hwnd):
-            u32.ShowWindow(hwnd, 9)  # SW_RESTORE, only when minimized
+            u32.ShowWindow(hwnd, SW_RESTORE)
         if u32.SetForegroundWindow(hwnd):
             return True
-        # fallback: attach to the foreground thread's input queue
         k32 = ctypes.windll.kernel32
         fg = u32.GetWindowThreadProcessId(u32.GetForegroundWindow(), None)
         me = k32.GetCurrentThreadId()
@@ -90,7 +92,7 @@ def focus_pid(pid: int) -> bool:
         return False
 
 
-_BG_ID = re.compile(r"^[A-Za-z0-9_-]+$")  # cmd.exe re-parses args, so allow no metacharacters
+_BG_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 def open_attach(bg_id: str, run: Callable = subprocess.Popen) -> None:

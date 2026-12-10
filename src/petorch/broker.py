@@ -15,7 +15,7 @@ _ANSWERED_ELSEWHERE = {"Stop", "StopFailure", "SessionEnd", "UserPromptSubmit"}
 
 
 class _Server(ThreadingHTTPServer):
-    allow_reuse_address = False  # on Windows SO_REUSEADDR lets a second instance share the port
+    allow_reuse_address = False
     daemon_threads = True
 
 
@@ -63,7 +63,7 @@ class Broker:
             def _route(self, method: str) -> None:
                 is_permission = False
                 try:
-                    parts = self.path.split("/")  # ["", "h"|"api", token, name]
+                    parts = self.path.split("/")
                     if len(parts) != 4 or parts[1] not in ("h", "api") or parts[3] == "":
                         self.close_connection = True
                         return self._reply(404, {})
@@ -89,7 +89,7 @@ class Broker:
                         length = -1
                     if not 0 <= length <= MAX_BODY:
                         self.close_connection = True
-                        left = min(max(length, 0), 4 * MAX_BODY)  # drain so the client can read the 400
+                        left = min(max(length, 0), 4 * MAX_BODY)
                         while left > 0 and (chunk := self.rfile.read(min(left, 65536))):
                             left -= len(chunk)
                         return self._reply(400, {})
@@ -132,7 +132,7 @@ class Broker:
                 tool_input = body.get("tool_input")
                 a = broker.approvals.create(sid, str(tool), tool_input if isinstance(tool_input, dict) else {},
                                             broker._timeout_s)
-                if broker._stopping.is_set():  # stop() may have run cancel_all before create
+                if broker._stopping.is_set():
                     broker.approvals.cancel_all()
                     return self._reply(503)
                 broker.changed()
@@ -140,7 +140,7 @@ class Broker:
                 broker.history.append("permission", request_id=a.request_id, session_id=sid, tool_name=tool,
                                       decision=a.decision, decided_by=a.decided_by)
                 resp = hook_response(a)
-                if resp is not None:  # answered: the session runs again (503 paths leave Claude's own prompt)
+                if resp is not None:
                     broker.table.resume(sid, time.time())
                     broker.changed()
                 self._reply(503) if resp is None else self._reply(200, resp)

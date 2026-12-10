@@ -77,7 +77,6 @@ class SpriteView(QWidget):
         self._pm = self._pixmap()
         mask = QRegion()
         if self._pm is not None:
-            # a sheet without alpha has a null mask: use the whole frame
             mask = QRegion(self._pm.mask()) if not self._pm.mask().isNull() else QRegion(self._pm.rect())
         if self._badge > 0:
             mask = mask.united(QRegion(self._badge_rect(), QRegion.Ellipse))

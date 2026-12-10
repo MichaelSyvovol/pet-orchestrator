@@ -35,7 +35,7 @@ class _Filter(QAbstractNativeEventFilter):
         return False, 0
 
 
-_filter: _Filter | None = None  # kept alive for the process lifetime
+_filter: _Filter | None = None
 
 
 def register_hotkey(spec: str, callback: Callable[[], None]) -> bool:

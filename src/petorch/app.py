@@ -28,8 +28,8 @@ TOKEN_MISMATCH = "hook token mismatch — re-run python -m petorch.hook_settings
 
 
 class _Bridge(QObject):
-    changed = Signal()  # emitted from broker handler threads, delivered on the Qt thread
-    polled = Signal(object, object)  # (entries | None, error | None)
+    changed = Signal()
+    polled = Signal(object, object)
 
 
 def load_animations(s: Settings) -> tuple[AnimationSet | None, list[str]]:
@@ -94,7 +94,7 @@ class PetApp:
         self.broker: Broker | None = None
         try:
             token = hook_token(dirs.config_dir)
-            if not token:  # empty token file: regenerate
+            if not token:
                 (dirs.config_dir / "hook-token").unlink()
                 token = hook_token(dirs.config_dir)
             self.broker = Broker(token, self.table, self.approvals, self.history, port=s.port,
@@ -115,7 +115,6 @@ class PetApp:
         self.poll()
         self.refresh()
 
-    # --- polling ---
     def poll(self) -> None:
         if self._polling:
             return
@@ -139,7 +138,6 @@ class PetApp:
             self.table.apply_error(error)
         self.refresh()
 
-    # --- state to UI ---
     def _place_bubble(self) -> None:
         if self.bubble.isVisible():
             self.bubble.adjustSize()
@@ -155,7 +153,7 @@ class PetApp:
             self._idle_since = None
         elif self._idle_since is None:
             self._idle_since = datetime.now()
-        if self.pet._prev_state is None:  # not mid-drag
+        if self.pet._prev_state is None:
             s = self.settings
             state = aggregate(sessions, len(pending), len(self.tracker.finished), datetime.now(), self._idle_since,
                               s.sleep_start_hour, s.sleep_end_hour, s.sleep_idle_minutes)
@@ -172,15 +170,14 @@ class PetApp:
 
     def open_inbox(self) -> None:
         self.pet.show()
-        self.refresh()  # items first, so finished and auto-skipped ones are shown ...
-        self.tracker.mark_seen(self.approvals)  # ... and only then counted as seen
+        self.refresh()
+        self.tracker.mark_seen(self.approvals)
         self.panel.show()
         self.panel.raise_()
 
     def toggle_inbox(self) -> None:
         self.panel.hide() if self.panel.isVisible() else self.open_inbox()
 
-    # --- actions ---
     def _decide(self, request_id: str, decision: str) -> None:
         self.approvals.decide(request_id, decision, by="pet")
 
@@ -200,7 +197,7 @@ class PetApp:
             return
         self._down = True
         if self.broker:
-            self.broker.stop()  # releases held requests as 503 so Claude shows its own prompt
+            self.broker.stop()
         if self._moved_to and not save_window_pos(self.config_path, self._moved_to):
             log.error("could not save window position to %s", self.config_path)
         self.tray.hide()
@@ -210,8 +207,10 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO)
     qapp = QApplication(sys.argv)
     qapp.setQuitOnLastWindowClosed(False)
-    app = PetApp(qapp)  # noqa: F841 keep alive
-    return qapp.exec()
+    pet = PetApp(qapp)
+    code = qapp.exec()
+    pet.shutdown()
+    return code
 
 
 if __name__ == "__main__":
