@@ -60,3 +60,18 @@ def test_approval_timeout_clamped(tmp_path):
     for raw, want in [(5, 30), (99999, 3000), (120, 120)]:
         p.write_text(json.dumps({"approval_timeout_s": raw}), encoding="utf-8")
         assert load_settings(p).approval_timeout_s == want
+
+
+def test_out_of_range_and_non_finite_fall_back(tmp_path):
+    p = tmp_path / "config.json"
+    d = Settings()
+    bad = [("scale", 0.05), ("scale", 5), ("scale", "NaN"), ("scale", "Infinity"), ("poll_seconds", 0.1),
+           ("poll_seconds", 61), ("poll_seconds", "-Infinity"), ("stale_minutes", 0), ("stale_minutes", 1441),
+           ("history_days", 0), ("history_days", 3651)]
+    for key, value in bad:
+        literal = value if isinstance(value, str) else json.dumps(value)
+        p.write_text(f'{{"{key}": {literal}}}', encoding="utf-8")
+        assert getattr(load_settings(p), key) == getattr(d, key), (key, value)
+    p.write_text(json.dumps({"scale": 4, "poll_seconds": 0.5, "stale_minutes": 1440, "history_days": 3650}), "utf-8")
+    s = load_settings(p)
+    assert (s.scale, s.poll_seconds, s.stale_minutes, s.history_days) == (4, 0.5, 1440, 3650)

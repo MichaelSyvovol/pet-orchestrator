@@ -48,6 +48,14 @@ def _int(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+def _num_in(lo, hi):
+    return lambda v: _num(v) and lo <= v <= hi
+
+
+def _int_in(lo, hi):
+    return lambda v: _int(v) and lo <= v <= hi
+
+
 def _pos(v):
     return isinstance(v, (list, tuple)) and len(v) == 2 and all(map(_int, v))
 
@@ -58,13 +66,13 @@ _CHECKS = {
     "pet_sheet": lambda v: isinstance(v, str),
     "extra_meta": lambda v: v is None or isinstance(v, str),
     "extra_sheet": lambda v: v is None or isinstance(v, str),
-    "scale": _num,
+    "scale": _num_in(0.1, 4),
     "hotkey": lambda v: isinstance(v, str),
     "port": _int,
-    "poll_seconds": _num,
-    "stale_minutes": _int,
+    "poll_seconds": _num_in(0.5, 60),
+    "stale_minutes": _int_in(1, 1440),
     "approval_timeout_s": _int,
-    "history_days": _int,
+    "history_days": _int_in(1, 3650),
     "window_pos": lambda v: v is None or _pos(v),
 }
 
@@ -85,7 +93,7 @@ def load_settings(path: Path) -> Settings:
         if k not in _CHECKS:
             continue
         if not _CHECKS[k](v):
-            log.error("bad settings %s: %s", path, SettingsError(f"wrong type for {k}: {v!r}"))
+            log.error("bad settings %s: %s", path, SettingsError(f"bad value for {k}: {v!r}"))
             continue
         if k in _PATH_FIELDS and v is not None:
             v = Path(v)
