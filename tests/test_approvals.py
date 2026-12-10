@@ -71,3 +71,12 @@ def test_on_change_fires():
     q.on_change = lambda: n.append(1)
     a = q.create("s1", "Bash", {"command": "x"}); q.decide(a.request_id, "skip", by="pet")
     assert len(n) == 2
+
+
+def test_id_collision_regenerates(monkeypatch):
+    ids = iter(["aaaaaa", "aaaaaa", "bbbbbb"])
+    monkeypatch.setattr("petorch.approvals.secrets.token_hex", lambda n: next(ids))
+    q = ApprovalQueue(clock=lambda: 0.0)
+    a = q.create("s1", "Bash", {"command": "x"}); b = q.create("s1", "Bash", {"command": "y"})
+    assert (a.request_id, b.request_id) == ("aaaaaa", "bbbbbb")
+    assert q.pending() == [a, b]

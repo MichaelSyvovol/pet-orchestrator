@@ -59,7 +59,10 @@ class ApprovalQueue:
     def create(self, session_id: str, tool_name: str, tool_input: dict, timeout_s: int = 600) -> Approval:
         now = self._clock()
         with self._cond:
-            a = Approval(secrets.token_hex(3), session_id, tool_name, action_text(tool_name, tool_input), now, now + timeout_s)
+            rid = secrets.token_hex(3)
+            while rid in self._items:
+                rid = secrets.token_hex(3)
+            a = Approval(rid, session_id, tool_name, action_text(tool_name, tool_input), now, now + timeout_s)
             self._items[a.request_id] = a
         self._changed()
         return a
