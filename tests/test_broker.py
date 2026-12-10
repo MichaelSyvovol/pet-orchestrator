@@ -110,3 +110,56 @@ def test_api_pending_and_sessions(broker):
     assert get(broker, f"/api/{TOKEN}/sessions").json()[0]["session_id"] == "s1"
     post(broker, f"/api/{TOKEN}/decide", {"request_id": p["request_id"], "decision": "accept", "by": "pet"})
     wait()
+
+
+def test_second_broker_on_taken_port_raises(broker, tmp_path):
+    with pytest.raises(OSError):
+        Broker(TOKEN, SessionTable(), ApprovalQueue(), History(tmp_path), port=broker.port).start()
+
+
+@pytest.mark.parametrize("decision", ["accept", "skip"])
+def test_status_busy_after_decision(broker, decision):
+    wait = start_permission_request_in_thread(broker, "s1", "ls")
+    wait_until(lambda: broker.approvals.pending())
+    assert broker.table.get("s1").status == "waiting-approval"
+    [a] = broker.approvals.pending()
+    post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, "decision": decision, "by": "pet"})
+    wait()
+    assert broker.table.get("s1").status == "busy"
+
+
+def test_post_tool_use_marks_busy(broker):
+    post(broker, f"/h/{TOKEN}/Stop", {"session_id": "s1", "cwd": "x"})
+    post(broker, f"/h/{TOKEN}/PostToolUse", {"session_id": "s1", "cwd": "x"})
+    assert broker.table.get("s1").status == "busy"
+
+
+def test_keep_alive_after_403(broker):
+    import http.client
+    c = http.client.HTTPConnection("127.0.0.1", broker.port, timeout=10)
+    c.request("POST", "/h/wrong/Stop", body=b'{"session_id":"s1"}'); r = c.getresponse(); r.read()
+    assert r.status == 403
+    c.request("POST", f"/h/{TOKEN}/Stop", body=b'{"session_id":"s1","cwd":"x"}'); r = c.getresponse()
+    assert r.status == 200 and r.read() == b"{}"
+    c.close()
+
+
+def test_decide_validates_by_and_decision(broker):
+    wait = start_permission_request_in_thread(broker, "s1", "ls")
+    wait_until(lambda: broker.approvals.pending())
+    [a] = broker.approvals.pending()
+    for bad in ({"decision": "accept", "by": "evil"}, {"decision": "maybe", "by": "pet"}, {"decision": "accept"}):
+        assert post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, **bad}).json() == {"ok": False}
+    assert broker.approvals.pending()
+    post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, "decision": "skip", "by": "telegram"})
+    wait()
+
+
+def test_stop_during_create_gives_503_and_no_skip(broker, monkeypatch):
+    real = broker.approvals.create
+    def create(*a, **k):
+        r = real(*a, **k); broker._stopping.set(); return r
+    monkeypatch.setattr(broker.approvals, "create", create)
+    r = post(broker, f"/h/{TOKEN}/PermissionRequest", {"session_id": "s1", "cwd": "x", "tool_name": "Bash", "tool_input": {}})
+    assert r.status == 503 and r.body == b"" and broker.approvals.pending() == []
+    assert broker.table.get("s1").status == "waiting-approval"

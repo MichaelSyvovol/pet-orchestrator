@@ -13,6 +13,11 @@ from petorch.sessions import HookEvent, SessionTable
 MAX_BODY = 1024 * 1024
 
 
+class _Server(ThreadingHTTPServer):
+    allow_reuse_address = False  # on Windows SO_REUSEADDR lets a second instance share the port
+    daemon_threads = True
+
+
 class Broker:
     def __init__(self, token: str, table: SessionTable, approvals: ApprovalQueue, history: History,
                  port: int = 47823, approval_timeout_s: int = 600,
@@ -38,6 +43,7 @@ class Broker:
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = 30
 
             def log_message(self, *a):
                 pass
@@ -47,6 +53,8 @@ class Broker:
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
+                if self.close_connection:
+                    self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -55,18 +63,22 @@ class Broker:
                 try:
                     parts = self.path.split("/")  # ["", "h"|"api", token, name]
                     if len(parts) != 4 or parts[1] not in ("h", "api") or parts[3] == "":
+                        self.close_connection = True
                         return self._reply(404, {})
                     _, kind, token, name = parts
                     is_permission = kind == "h" and name == "PermissionRequest"
                     if not hmac.compare_digest(token.encode("utf-8"), broker._token.encode("utf-8")):
+                        self.close_connection = True
                         return self._reply(403, {})
                     if method == "GET":
                         if kind == "api" and name == "sessions":
                             return self._reply(200, [asdict(s) for s in broker.table.sessions()])
                         if kind == "api" and name == "pending":
                             return self._reply(200, [asdict(a) for a in broker.approvals.pending()])
+                        self.close_connection = True
                         return self._reply(404, {})
                     if not (kind == "h" or name == "decide"):
+                        self.close_connection = True
                         return self._reply(404, {})
                     try:
                         length = int(self.headers.get("Content-Length", ""))
@@ -85,8 +97,9 @@ class Broker:
                     if not isinstance(body, dict):
                         return self._reply(400, {})
                     if kind == "api":
-                        ok = broker.approvals.decide(str(body.get("request_id", "")), str(body.get("decision", "")),
-                                                     str(body.get("by", "")))
+                        by, decision = body.get("by"), body.get("decision")
+                        ok = by in ("pet", "telegram") and decision in ("accept", "skip") and \
+                            broker.approvals.decide(str(body.get("request_id", "")), decision, by)
                         return self._reply(200, {"ok": ok})
                     sid = body.get("session_id")
                     if not isinstance(sid, str) or not sid:
@@ -115,13 +128,16 @@ class Broker:
                 a = broker.approvals.create(sid, str(tool), tool_input if isinstance(tool_input, dict) else {},
                                             broker._timeout_s)
                 if broker._stopping.is_set():  # stop() may have run cancel_all before create
-                    broker.approvals.decide(a.request_id, "skip", "shutdown")
+                    broker.approvals.cancel_all()
                     return self._reply(503)
                 broker.changed()
                 a = broker.approvals.wait(a.request_id)
                 broker.history.append("permission", request_id=a.request_id, session_id=sid, tool_name=tool,
                                       decision=a.decision, decided_by=a.decided_by)
                 resp = hook_response(a)
+                if resp is not None:  # answered: the session runs again (503 paths leave Claude's own prompt)
+                    broker.table.apply_hook(HookEvent("PostToolUse", sid, cwd, {}, time.time()))
+                    broker.changed()
                 self._reply(503) if resp is None else self._reply(200, resp)
 
             def do_GET(self):
@@ -130,8 +146,7 @@ class Broker:
             def do_POST(self):
                 self._route("POST")
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
-        self._server.daemon_threads = True
+        self._server = _Server(("127.0.0.1", self.port), Handler)
         self.port = self._server.server_address[1]
         self._thread = threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         self._thread.start()

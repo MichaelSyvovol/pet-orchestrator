@@ -1,12 +1,12 @@
 import json
 import subprocess
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Literal
 
 Status = Literal["busy", "idle", "blocked", "waiting-approval", "failed", "done"]
 
-_HOOK_STATUS = {"UserPromptSubmit": "busy", "PermissionRequest": "waiting-approval", "Stop": "idle",
+_HOOK_STATUS = {"UserPromptSubmit": "busy", "PostToolUse": "busy", "PostToolUseFailure": "busy", "PermissionRequest": "waiting-approval", "Stop": "idle",
                 "StopFailure": "failed", "SessionEnd": "done"}
 _HOOK_GRACE_S = 10
 _AGENT_STATE = {"working": "busy", "blocked": "blocked", "done": "idle", "busy": "busy", "idle": "idle"}
@@ -116,12 +116,13 @@ class SessionTable:
 
     def sessions(self) -> list[Session]:
         with self._lock:
-            return list(self._rows.values())
+            return [replace(r) for r in self._rows.values()]
 
     def get(self, session_id: str) -> Session | None:
         with self._lock:
-            return self._rows.get(session_id)
+            row = self._rows.get(session_id)
+            return replace(row) if row else None
 
     def stale(self, now: float, minutes: int) -> list[Session]:
         with self._lock:
-            return [s for s in self._rows.values() if s.status == "busy" and now - s.last_event_at > minutes * 60]
+            return [replace(s) for s in self._rows.values() if s.status == "busy" and now - s.last_event_at > minutes * 60]
