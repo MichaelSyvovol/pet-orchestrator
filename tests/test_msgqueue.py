@@ -140,3 +140,65 @@ def test_pipe_send_against_local_pipe():
     assert json.loads(first) == {"type": "auth", "token": "TOK"}
     assert json.loads(second) == {"type": "user", "from": "pet-orchestrator",
                                   "message": {"role": "user", "content": PREFACE + "\nhi"}}
+
+
+def test_valid_pipe_refuses_dot_names():
+    from petorch.msgqueue import valid_pipe
+    assert valid_pipe(r"\\.\pipe\claude-x")
+    assert not valid_pipe(r"\\.\pipe\.") and not valid_pipe(r"\\.\pipe\..")
+
+
+def test_message_id_redrawn_on_collision(monkeypatch):
+    import types
+    draws = iter(["aaaaaa", "aaaaaa", "bbbbbb"])
+    monkeypatch.setattr("petorch.msgqueue.secrets", types.SimpleNamespace(token_hex=lambda n: next(draws)))
+    q = MessageQueue(send=fake)
+    assert q.enqueue("s1", "x", "cli") == "maaaaaa" and q.enqueue("s1", "y", "cli") == "mbbbbbb"
+    assert len(q._msgs) == 2
+
+
+def test_short_write_is_failed_delivery(monkeypatch):
+    class F:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def write(self, b): return len(b) - 1
+    monkeypatch.setattr("petorch.msgqueue.open", lambda *a, **k: F(), raising=False)
+    assert pipe_send(r"\\.\pipe\claude-x", "T", ["hi"]) is False
+
+
+def test_pipe_send_without_msvcrt_returns_false(monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "msvcrt", None)
+    assert pipe_send(r"\\.\pipe\claude-x", "T", ["hi"]) is False
+
+
+def test_pump_sends_outside_the_lock():
+    q = MessageQueue(send=lambda *a: True, clock=lambda: 103.0)
+    inside = []
+
+    def slow(s, t, texts):
+        got = []
+        th = threading.Thread(target=lambda: got.append(q.get("nope")))
+        th.start(); th.join(0.5)
+        inside.append(not th.is_alive())
+        return True
+    q._send = slow
+    q.enqueue("s1", "x", "cli")
+    q.pump(bg("s1"), set(), False, CREDS)
+    assert inside == [True]
+
+
+def test_concurrent_pump_does_not_resend_inflight():
+    calls = []
+    q = MessageQueue(send=lambda *a: True, clock=lambda: 103.0)
+
+    def reentrant(s, t, texts):
+        calls.append(texts)
+        if len(calls) == 1:
+            th = threading.Thread(target=lambda: q.pump(bg("s1"), set(), False, CREDS))
+            th.start(); th.join(2)
+        return True
+    q._send = reentrant
+    q.enqueue("s1", "x", "cli")
+    q.pump(bg("s1"), set(), False, CREDS)
+    assert calls == [["x"]]

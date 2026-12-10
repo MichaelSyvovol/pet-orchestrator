@@ -103,3 +103,25 @@ def test_state_dir_order():
     assert state_dir({"TELEGRAM_STATE_DIR": r"C:\t", "CLAUDE_CONFIG_DIR": r"C:\c"}) == Path(r"C:\t")
     assert state_dir({"CLAUDE_CONFIG_DIR": r"C:\c"}) == Path(r"C:\c\channels\telegram")
     assert state_dir({"USERPROFILE": r"C:\u"}) == Path(r"C:\u\.claude\channels\telegram")
+
+
+def test_was_alerted_not_blocked_by_slow_sender(tmp_path):
+    import threading, time
+    gate, entered = threading.Event(), threading.Event()
+
+    def slow(text):
+        entered.set()
+        gate.wait(5)
+        return True
+    a = Alerts(slow, lambda: False, History(tmp_path), clock=lambda: 100.0)
+    t = threading.Thread(target=a.send, args=("approval", "x", "ab12cd"))
+    t.start()
+    assert entered.wait(2)
+    out = []
+    w = threading.Thread(target=lambda: out.append(a.was_alerted("ab12cd", {"approval"})))
+    start = time.monotonic()
+    w.start(); w.join(0.5)
+    took = time.monotonic() - start
+    gate.set(); t.join(5)
+    assert not w.is_alive() and took < 0.5 and out == [False]
+    assert a.was_alerted("ab12cd", {"approval"}, since=100.0)

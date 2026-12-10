@@ -74,11 +74,11 @@ class Alerts:
         if self.quiet() and kind not in QUIET_KINDS:
             return False
         alert_id = request_id or secrets.token_hex(2)
+        try:
+            sent = self.sender(format_alert(kind, text, alert_id)) is True
+        except Exception:
+            sent = False
         with self._lock:
-            try:
-                sent = self.sender(format_alert(kind, text, alert_id)) is True
-            except Exception:
-                sent = False
             if sent:
                 self.log[alert_id] = AlertRecord(kind, request_id, self.clock())
             self.history.append("alert", alert_id=alert_id, alert_kind=kind,
