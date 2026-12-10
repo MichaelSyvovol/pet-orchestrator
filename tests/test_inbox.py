@@ -49,3 +49,28 @@ def test_blocked_item_age_starts_when_session_got_blocked():
     t.apply_agents([{"sessionId": "s1", "kind": "background", "state": "blocked"}], now=50.0)
     [item] = build_inbox_items(t, q, now=200.0)
     assert item.created_at == 5.0
+
+
+def test_inbox_new_kinds_order():
+    items = [InboxItem("finished", "a", "", "", 5), InboxItem("overcap", "", "", "", 2, "w2"),
+             InboxItem("approval", "b", "", "", 3, "r1"), InboxItem("dispatched", "", "", "", 9, "w1"),
+             InboxItem("undelivered", "c", "", "", 1), InboxItem("cost", "", "", "", 4)]
+    assert [i.kind for i in order(items)] == ["overcap", "approval", "dispatched", "undelivered", "cost", "finished"]
+
+
+def test_build_extra_items():
+    from types import SimpleNamespace as NS
+    from petorch.dispatch import DispatchRequest
+    from petorch.inbox import build_extra_items
+    launch = NS(id="w1", name="fix-w1", model="haiku", task="", reason="why", cwd=r"D:\work\proj",
+                started_at=5.0, session_id=None)
+    card = NS(id="w2", request=DispatchRequest("do it", "sonnet", r"D:\work\q", "r", name="fix"),
+              cwd=r"D:\work\q", created_at=6.0)
+    msgs = [NS(session_id="s1", text="hi", state="terminal", reason="Answer in terminal", created_at=7.0),
+            NS(session_id="s2", text="yo", state="not-delivered", reason="session ended", created_at=8.0)]
+    cost = InboxItem("cost", "", "Cost", "", 9.0)
+    got = build_extra_items(NS(notices=lambda: [launch], overcaps=lambda: [card]), NS(items=lambda: msgs), cost)
+    assert got == [InboxItem("dispatched", "", "Started fix-w1 (haiku)", "why", 5.0, "w1", "proj"),
+                   InboxItem("overcap", "", "Over cap: fix-w2 (sonnet)", "do it", 6.0, "w2", "q"),
+                   InboxItem("undelivered", "s1", "hi", "Answer in terminal", 7.0),
+                   InboxItem("undelivered", "s2", "yo", "Not delivered: session ended", 8.0), cost]

@@ -16,7 +16,7 @@ class SpriteView(QWidget):
         self._anim, self._scale = animations, scale
         self._state, self._frame, self._look = "idle", 0, None
         self._sheets: dict = {}
-        self._badge, self._pm = 0, None
+        self._badge, self._pm, self._tag = 0, None, None
         cw, ch = (animations.base.cell_w, animations.base.cell_h) if animations else (CELL_W, CELL_H)
         self.setFixedSize(round(cw * scale), round(ch * scale))
         self._refresh()
@@ -40,6 +40,14 @@ class SpriteView(QWidget):
     def set_badge(self, count: int) -> None:
         self._badge = count
         self._refresh()
+
+    def set_tag(self, text: str | None) -> None:
+        if text != self._tag:
+            self._tag = text
+            self._refresh()
+
+    def _tag_rect(self) -> QRect:
+        return QRect(0, 0, min(self.width(), self.fontMetrics().horizontalAdvance(self._tag) + 10), 16)
 
     def _badge_rect(self) -> QRect:
         return QRect(self.width() - 18, 0, 18, 18)
@@ -80,6 +88,8 @@ class SpriteView(QWidget):
             mask = QRegion(self._pm.mask()) if not self._pm.mask().isNull() else QRegion(self._pm.rect())
         if self._badge > 0:
             mask = mask.united(QRegion(self._badge_rect(), QRegion.Ellipse))
+        if self._tag:
+            mask = mask.united(QRegion(self._tag_rect()))
         if mask.isEmpty():
             self.clearMask()
         else:
@@ -102,3 +112,10 @@ class SpriteView(QWidget):
             p.drawEllipse(r)
             p.setPen(Qt.white)
             p.drawText(r, Qt.AlignCenter, str(min(self._badge, 99)))
+        if self._tag:
+            r = self._tag_rect()
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(40, 40, 40, 220))
+            p.drawRoundedRect(r, 6, 6)
+            p.setPen(Qt.white)
+            p.drawText(r, Qt.AlignCenter, self._tag)

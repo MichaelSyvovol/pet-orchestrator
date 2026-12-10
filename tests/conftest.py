@@ -135,7 +135,18 @@ def pet_app(app, tmp_path, monkeypatch):
     monkeypatch.setattr(app_mod, "register_hotkey", lambda spec, cb: True)
     monkeypatch.setattr(app_mod, "read_agents", lambda: [])
     monkeypatch.setattr(costs, "default", CostMeter(which=lambda n: None))
+    from fakes import FakeRunner
+    sent_texts, launched, stopped, tg_launched, runner = [], [], [], [], FakeRunner([])
+    monkeypatch.setattr(app_mod, "telegram_sender", lambda: lambda text: (sent_texts.append(text), True)[1])
+    monkeypatch.setattr(app_mod, "run_launch", lambda argv, cwd: (launched.append((argv, cwd)), 0)[1])
+    monkeypatch.setattr(app_mod, "run_stop", stopped.append)
+    monkeypatch.setattr(app_mod, "git_toplevel", lambda p: None)
+    monkeypatch.setattr(app_mod, "chat_runner", runner)
+    monkeypatch.setattr(app_mod, "tg_launch", lambda model, **kw: tg_launched.append((model, kw)) or True)
+    monkeypatch.setattr(app_mod, "ask_threshold", lambda parent=None: 7.5)
     a = app_mod.PetApp(app)
+    a.dispatcher.root = tmp_path / "work"
+    a.launched, a.runner, a.tg_launched, a.sent_texts = launched, runner, tg_launched, sent_texts
     yield a
     a.timer.stop()
     a.shutdown()
