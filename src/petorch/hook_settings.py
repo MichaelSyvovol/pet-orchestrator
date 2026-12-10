@@ -23,7 +23,7 @@ def hooks_snippet(port: int, token: str, python_exe: str) -> dict:
 
 def main() -> int:
     d = app_dirs().config_dir
-    port = load_settings(d / "settings.json").port
+    port = load_settings(d / "config.json").port
     print(json.dumps(hooks_snippet(port, hook_token(d), sys.executable), indent=2))
     return 0
 

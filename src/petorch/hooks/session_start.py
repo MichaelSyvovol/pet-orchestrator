@@ -22,7 +22,7 @@ def main(stdin=None, env=os.environ, port=None, config_dir=None) -> int:
                 body[key] = env[var]
         if not port:
             try:
-                with open(os.path.join(config_dir, "settings.json"), encoding="utf-8") as f:
+                with open(os.path.join(config_dir, "config.json"), encoding="utf-8") as f:
                     port = json.load(f).get("port")
             except (OSError, ValueError, AttributeError):
                 pass

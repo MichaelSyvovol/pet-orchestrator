@@ -51,7 +51,7 @@ def test_hook_startup_subprocess_fast_and_silent(tmp_path):
     cfg = tmp_path / "pet-orchestrator"
     cfg.mkdir()
     (cfg / "hook-token").write_text("t", "utf-8")
-    (cfg / "settings.json").write_text('{"port": 1}', "utf-8")
+    (cfg / "config.json").write_text('{"port": 1}', "utf-8")
     env = {**os.environ, "APPDATA": str(tmp_path)}
     start = time.perf_counter()
     r = subprocess.run([sys.executable, "-m", "petorch.hooks.session_start"], input="{}", text=True,
