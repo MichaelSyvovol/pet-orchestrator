@@ -5,6 +5,7 @@ import io
 import time
 
 from conftest import TOKEN
+from petorch.hooks import session_start
 from petorch.hooks.session_start import main
 
 
@@ -54,6 +55,6 @@ def test_hook_startup_subprocess_fast_and_silent(tmp_path):
     (cfg / "config.json").write_text('{"port": 1}', "utf-8")
     env = {**os.environ, "APPDATA": str(tmp_path)}
     start = time.perf_counter()
-    r = subprocess.run([sys.executable, "-m", "petorch.hooks.session_start"], input="{}", text=True,
+    r = subprocess.run([sys._base_executable, "-I", "-S", session_start.__file__], input="{}", text=True,
                        capture_output=True, env=env)
     assert r.returncode == 0 and r.stdout == "" and r.stderr == "" and time.perf_counter() - start < 0.5

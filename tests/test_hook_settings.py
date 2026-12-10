@@ -2,7 +2,7 @@ from petorch.hook_settings import hooks_snippet
 
 
 def test_snippet_shape():
-    s = hooks_snippet(47823, "TOK", r"D:\work\pet-orchestrator\.venv\Scripts\python.exe")["hooks"]
+    s = hooks_snippet(47823, "TOK", r"D:\work\pet-orchestrator\.venv\Scripts\python.exe", r"D:\x\s.py")["hooks"]
     assert set(s) == {"SessionStart", "UserPromptSubmit", "Notification", "Stop", "StopFailure",
                       "PermissionRequest", "PermissionDenied", "PostToolUse", "PostToolUseFailure", "SessionEnd"}
     assert "PreToolUse" not in s
@@ -13,8 +13,8 @@ def test_snippet_shape():
 
 
 def test_snippet_timeouts_and_quoting():
-    s = hooks_snippet(1, "T", r"C:\a b\python.exe")["hooks"]
-    assert s["SessionStart"][0]["hooks"][0]["command"] == r'"C:\a b\python.exe" -m petorch.hooks.session_start'
+    s = hooks_snippet(1, "T", r"C:\a b\python.exe", r"D:\my dir\session_start.py")["hooks"]
+    assert s["SessionStart"][0]["hooks"][0]["command"] == r'"C:\a b\python.exe" -I -S "D:\my dir\session_start.py"'
     assert s["Stop"][0]["hooks"][0]["timeout"] == 5
     assert s["PostToolUseFailure"][0]["hooks"][0]["timeout"] == 5
     assert "matcher" not in s["Stop"][0]
