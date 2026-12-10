@@ -86,3 +86,13 @@ def test_sleep_settings(tmp_path):
     assert (s.sleep_start_hour, s.sleep_end_hour, s.sleep_idle_minutes) == (23, 6, 45)
     p.write_text(json.dumps({"sleep_start_hour": 24, "sleep_end_hour": -1, "sleep_idle_minutes": 0}), "utf-8")
     assert load_settings(p) == d
+
+
+def test_load_errors_are_collected(tmp_path):
+    p = tmp_path / "config.json"
+    p.write_text(json.dumps({"scale": 99, "hotkey": "Ctrl+K"}), encoding="utf-8")
+    errors = []
+    assert load_settings(p, errors).hotkey == "Ctrl+K"
+    assert len(errors) == 1 and "scale" in errors[0]
+    p.write_text("{oops", encoding="utf-8"); errors.clear()
+    assert load_settings(p, errors) == Settings() and len(errors) == 1

@@ -1,8 +1,10 @@
 import logging
+import logging.handlers
 import sys
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QPoint, QTimer, Qt, Signal
 from PySide6.QtWidgets import QApplication
@@ -50,17 +52,16 @@ class PetApp:
         self.qapp = qapp
         dirs = app_dirs()
         self.config_path = dirs.config_dir / "config.json"
-        self.settings = load_settings(self.config_path)
+        self.errors: list[str] = []
+        self.settings = load_settings(self.config_path, self.errors)
         s = self.settings
         self.table, self.approvals = SessionTable(), ApprovalQueue()
         self.history = History(dirs.data_dir, s.history_days)
-        self.errors: list[str] = []
         try:
             self.history.prune()
         except OSError as e:
             self.errors.append(f"history: {e}")
         self.tracker = InboxTracker(s.stale_minutes)
-        self._moved_to: tuple[int, int] | None = None
         self._down = False
         self._idle_since: datetime | None = datetime.now()
         self._polling = False
@@ -187,7 +188,12 @@ class PetApp:
             self.tray.showMessage("Pet Orchestrator", "Could not open that session.")
 
     def _moved(self, pos: QPoint) -> None:
-        self._moved_to = (pos.x(), pos.y())
+        if not save_window_pos(self.config_path, (pos.x(), pos.y())):
+            log.error("could not save window position to %s", self.config_path)
+            message = f"could not save window position to {self.config_path}"
+            if message not in self.errors:
+                self.errors.append(message)
+            self.refresh()
 
     def quit(self) -> None:
         self.qapp.quit()
@@ -198,13 +204,22 @@ class PetApp:
         self._down = True
         if self.broker:
             self.broker.stop()
-        if self._moved_to and not save_window_pos(self.config_path, self._moved_to):
-            log.error("could not save window position to %s", self.config_path)
         self.tray.hide()
 
 
+def setup_logging(data_dir: Path) -> logging.handlers.RotatingFileHandler:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    handler = logging.handlers.RotatingFileHandler(data_dir / "pet.log", maxBytes=1024 * 1024, backupCount=3,
+                                                   encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    return handler
+
+
 def main() -> int:
-    logging.basicConfig(level=logging.INFO)
+    setup_logging(app_dirs().data_dir)
     qapp = QApplication(sys.argv)
     qapp.setQuitOnLastWindowClosed(False)
     pet = PetApp(qapp)

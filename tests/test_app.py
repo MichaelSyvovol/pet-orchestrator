@@ -1,8 +1,9 @@
 import json
+import logging
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 
 from conftest import post
 from petorch import app as app_mod
@@ -17,7 +18,7 @@ def pet_app(app, tmp_path, monkeypatch):
     cfg = tmp_path / "roaming" / "pet-orchestrator"
     cfg.mkdir(parents=True)
     (cfg / "config.json").write_text(json.dumps({"port": 0, "pet_meta": str(tmp_path / "none.json"),
-                                                  "pet_sheet": str(tmp_path / "none.png")}), "utf-8")
+                                                  "pet_sheet": str(tmp_path / "none.png"), "scale": 99}), "utf-8")
     monkeypatch.setattr(app_mod, "register_hotkey", lambda spec, cb: True)
     monkeypatch.setattr(app_mod, "read_agents", lambda: [])
     a = app_mod.PetApp(app)
@@ -54,3 +55,28 @@ def test_poll_apply_passes_held_sessions():
     app_mod.PetApp._apply_poll(fake, blocked, None)
     assert fake.table.get("s1").status == "waiting-approval" and fake.table.get("s2").status == "blocked"
     assert fake._polling is False
+
+
+def test_settings_and_window_pos_errors_reach_tray(pet_app, monkeypatch):
+    pet_app.refresh()
+    assert "scale" in pet_app.tray.toolTip()
+    monkeypatch.setattr(app_mod, "save_window_pos", lambda path, pos: False)
+    pet_app._moved(QPoint(5, 6))
+    assert "window position" in pet_app.tray.toolTip()
+
+
+def test_window_pos_saved_on_move(pet_app):
+    pet_app._moved(QPoint(5, 6))
+    assert json.loads(pet_app.config_path.read_text("utf-8"))["window_pos"] == [5, 6]
+
+
+def test_log_file_rotates_in_data_dir(tmp_path):
+    handler = app_mod.setup_logging(tmp_path / "data")
+    try:
+        logging.getLogger("petorch.test").warning("hello log")
+        handler.flush()
+        assert "hello log" in (tmp_path / "data" / "pet.log").read_text("utf-8")
+        assert handler.maxBytes == 1024 * 1024 and handler.backupCount == 3
+    finally:
+        logging.getLogger().removeHandler(handler)
+        handler.close()

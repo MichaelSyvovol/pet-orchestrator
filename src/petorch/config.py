@@ -83,23 +83,28 @@ _CHECKS = {
 }
 
 
-def load_settings(path: Path) -> Settings:
+def load_settings(path: Path, errors: list[str] | None = None) -> Settings:
+    def bad(message: str) -> None:
+        log.error("bad settings %s: %s", path, SettingsError(message))
+        if errors is not None:
+            errors.append(f"bad settings {path}: {message}")
+
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return Settings()
     except (OSError, ValueError) as e:
-        log.error("bad settings %s: %s", path, SettingsError(str(e)))
+        bad(str(e))
         return Settings()
     if not isinstance(raw, dict):
-        log.error("bad settings %s: %s", path, SettingsError("root must be an object"))
+        bad("root must be an object")
         return Settings()
     kw = {}
     for k, v in raw.items():
         if k not in _CHECKS:
             continue
         if not _CHECKS[k](v):
-            log.error("bad settings %s: %s", path, SettingsError(f"bad value for {k}: {v!r}"))
+            bad(f"bad value for {k}: {v!r}")
             continue
         if k in _PATH_FIELDS and v is not None:
             v = Path(v)
