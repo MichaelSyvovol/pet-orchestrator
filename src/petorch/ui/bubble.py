@@ -47,6 +47,7 @@ class ItemView(QFrame):
     decided = Signal(str, str)
     open_session = Signal(str)
     cancelled = Signal(str)
+    check_status = Signal(str)
 
     def __init__(self, item: InboxItem, clock=time.time, full: bool = False, parent=None):
         super().__init__(parent)
@@ -72,7 +73,7 @@ class ItemView(QFrame):
         col.addWidget(self.folder)
         lay.addLayout(col, 1)
         lay.addWidget(plain_label(age_text(clock() - item.created_at)), 0, Qt.AlignTop)
-        self.accept = self.skip = self.open = self.cancel = None
+        self.accept = self.skip = self.open = self.cancel = self.check = None
         if item.kind in DECIDABLE and item.request_id:
             self.accept, self.skip = QPushButton("Accept"), QPushButton("Skip")
             self.accept.clicked.connect(lambda: self._decide("accept"))
@@ -87,7 +88,11 @@ class ItemView(QFrame):
             self.open = QPushButton("Open")
             self.open.clicked.connect(self.click_body)
             buttons.addWidget(self.open)
-        for b in (self.accept, self.skip, self.open, self.cancel):
+            if item.kind == "stale":
+                self.check = QPushButton("Check status")
+                self.check.clicked.connect(self._check)
+                buttons.addWidget(self.check)
+        for b in (self.accept, self.skip, self.open, self.cancel, self.check):
             if b:
                 b.setFocusPolicy(Qt.NoFocus)
 
@@ -115,6 +120,10 @@ class ItemView(QFrame):
         self._set_buttons(False)
         self.cancelled.emit(self._item.request_id)
 
+    def _check(self) -> None:
+        self.check.setEnabled(False)
+        self.check_status.emit(self._item.session_id)
+
     def click_body(self) -> None:
         if self._item.session_id:
             self.open_session.emit(self._item.session_id)
@@ -128,6 +137,7 @@ class Bubble(QWidget):
     decided = Signal(str, str)
     open_session = Signal(str)
     cancelled = Signal(str)
+    check_status = Signal(str)
 
     def __init__(self, clock=time.time, guard_ms: int = GUARD_MS, parent=None):
         super().__init__(parent)
@@ -165,6 +175,7 @@ class Bubble(QWidget):
             self._view.decided.connect(self.decided)
             self._view.open_session.connect(self.open_session)
             self._view.cancelled.connect(self.cancelled)
+            self._view.check_status.connect(self.check_status)
             self._lay.insertWidget(0, self._view)
             if top.request_id != pinned:
                 self._view.hold_buttons(self._guard_ms)

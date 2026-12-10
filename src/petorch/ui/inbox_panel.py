@@ -38,6 +38,7 @@ class InboxPanel(QWidget):
     decided = Signal(str, str)
     open_session = Signal(str)
     cancelled = Signal(str)
+    check_status = Signal(str)
 
     def __init__(self, clock=time.time, guard_ms: int = GUARD_MS, parent=None):
         super().__init__(parent, Qt.Tool)
@@ -84,6 +85,7 @@ class InboxPanel(QWidget):
             row.decided.connect(self.decided)
             row.open_session.connect(self.open_session)
             row.cancelled.connect(self.cancelled)
+            row.check_status.connect(self.check_status)
             self._add(self._inbox, row)
             self._item_rows.append(row)
             if changed:

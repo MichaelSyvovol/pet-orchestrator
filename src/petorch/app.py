@@ -1,6 +1,5 @@
 import logging
 import logging.handlers
-import subprocess
 import sys
 import threading
 import time
@@ -12,7 +11,7 @@ from PySide6.QtCore import QObject, QPoint, QSignalBlocker, QTimer, Qt, Signal
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
-from petorch import autostart, costs, focus, tg_launcher
+from petorch import autostart, costs, focus, tg_launcher, voice
 from petorch.alerts import Alerts, telegram_sender
 from petorch.approvals import ApprovalQueue
 from petorch.atlas import AnimationSet, AtlasError, load_atlas
@@ -31,7 +30,7 @@ from petorch.orchestrator import ChatSession, TurnResult, inbox_lines, popen_run
 from petorch.reactions import (CELEBRATE_S, PAW_S, WAVE_S, CelebrateDetector, Transient, needs_confetti,
                                pick_state)
 from petorch.sessions import AgentsError, HookEvent, SessionTable, read_agents
-from petorch.stale import StaleAlerts, stale_text
+from petorch.stale import STATUS_QUESTION, StaleAlerts, stale_text
 from petorch.state import aggregate
 from petorch.tracker import ACTIVE, InboxTracker
 from petorch.ui.bubble import Bubble
@@ -47,6 +46,7 @@ from petorch.ui.paw_menu import PawMenus, PawWatcher
 from petorch.ui.pet_window import PetWindow
 from petorch.ui.sprite import SpriteView
 from petorch.ui.tray import Tray
+from petorch.voice import HINT
 
 log = logging.getLogger(__name__)
 TOKEN_MISMATCH = "hook token mismatch — re-run python -m petorch.hook_settings"
@@ -57,6 +57,10 @@ COST_REFRESH_MS = 300_000
 NEED_COST = "Set a daily cost warning first"
 NO_BROKER = "Chat is off: the pet's broker did not start"
 TG_START_S = 120
+DIGEST_FALLBACK_MS = NPX_TIMEOUT_S * 1000
+STATUS_QUEUED = "Status question queued; it is sent when the session can take it."
+NO_PAUSE = "Broker is not running; Pause is unavailable."
+NO_VOICE = "Could not start voice typing."
 chat_runner = popen_runner
 tg_launch = tg_launcher.launch
 
@@ -85,6 +89,7 @@ class _Bridge(QObject):
     chat_done = Signal(object)
     undecided = Signal(str, str)
     cost_warned = Signal(float, float)
+    autostart_done = Signal(bool, str)
 
 
 def load_animations(s: Settings) -> tuple[AnimationSet | None, list[str]]:
@@ -134,6 +139,10 @@ class PetApp:
         self.bridge.chat_done.connect(self._chat_done, Qt.QueuedConnection)
         self.bridge.undecided.connect(self._undecided, Qt.QueuedConnection)
         self.bridge.cost_warned.connect(self._cost_warned, Qt.QueuedConnection)
+        self.bridge.autostart_done.connect(self._autostart_done, Qt.QueuedConnection)
+        self._celebrated: set[str] = set()
+        self._celebrate_lock = threading.Lock()
+        self._status_asked: set[tuple[str, float]] = set()
         self._orch_ids: set[str] = set()
         self._digest_due = False
         self._items: list[InboxItem] = []
@@ -174,6 +183,7 @@ class PetApp:
             w.decided.connect(self._decide)
             w.open_session.connect(self._open_session)
             w.cancelled.connect(self._cancel)
+            w.check_status.connect(self._check_status)
 
         self.tray = Tray()
         self.tray.show_action.triggered.connect(self.pet.show)
@@ -245,7 +255,8 @@ class PetApp:
         self.digest_timer = QTimer(interval=POLL_MS)
         self.digest_timer.timeout.connect(self._digest_tick)
         self.digest_timer.start()
-        costs.default.on_done = self.bridge.costs_done.emit
+        self._costs_cb = self.bridge.costs_done.emit
+        costs.default.on_done = self._costs_cb
         self.cost_timer = QTimer(interval=COST_REFRESH_MS)
         self.cost_timer.timeout.connect(lambda: costs.default.refresh_async(300))
         self.cost_timer.start()
@@ -425,6 +436,12 @@ class PetApp:
     def _on_hook(self, ev: HookEvent) -> None:
         if self.detector.observe(ev):
             self.bridge.celebrate.emit()
+        elif ev.event == "Stop" and self.dispatcher.model_of(ev.session_id) is not None:
+            with self._celebrate_lock:
+                first = ev.session_id not in self._celebrated
+                self._celebrated.add(ev.session_id)
+            if first:
+                self.bridge.celebrate.emit()
 
     def set_quiet(self, on: bool) -> None:
         self.quiet = on
@@ -433,6 +450,8 @@ class PetApp:
         self.refresh()
 
     def celebrate(self) -> None:
+        if self._down:
+            return
         self.transient.show("celebrate", CELEBRATE_S)
         if needs_confetti(self.animations):
             self.confetti.burst(self.pet.frameGeometry())
@@ -464,7 +483,7 @@ class PetApp:
         self._digest_due = True
         meter = costs.default
         if meter.summary(date.today()).updated_at is None and (meter.refresh_async(300) or meter.busy):
-            QTimer.singleShot(NPX_TIMEOUT_S * 1000, self._digest_send)
+            QTimer.singleShot(DIGEST_FALLBACK_MS, self._digest_send)
         else:
             self._digest_send()
 
@@ -571,6 +590,7 @@ class PetApp:
         self.cost_window.show()
         self.cost_window.raise_()
         costs.default.refresh_async(60)
+        self._orch_ids.update(self.chat.session_ids())
         self.cost_window.set_summary(costs.default.summary(date.today(), self._orch_ids))
 
     def open_history(self) -> None:
@@ -582,12 +602,28 @@ class PetApp:
         self.history_window.raise_()
 
     def _toggle_autostart(self, on: bool) -> None:
-        try:
-            autostart.enable() if on else autostart.disable()
-        except (OSError, subprocess.SubprocessError) as e:
+        self.tray.autostart_action.setEnabled(False)
+
+        def work() -> None:
+            error = ""
+            try:
+                autostart.enable() if on else autostart.disable()
+            except OSError as e:
+                error = str(e)
+            except Exception as e:
+                error = type(e).__name__
+            self.bridge.autostart_done.emit(on, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _autostart_done(self, on: bool, error: str) -> None:
+        if self._down:
+            return
+        self.tray.autostart_action.setEnabled(True)
+        if error:
             with QSignalBlocker(self.tray.autostart_action):
                 self.tray.autostart_action.setChecked(not on)
-            self._show_notice([f"Start with Windows failed: {e}"])
+            self._show_notice([f"Start with Windows failed: {error}"])
 
     def _paw(self, side: str) -> None:
         self.transient.show(f"raise-{side}-paw", PAW_S)
@@ -596,7 +632,8 @@ class PetApp:
         if self.paw_menu is not None:
             self.paw_menu.close()
         at = self.pet.mapToGlobal(QPoint(0 if side == "left" else self.pet.width(), 0))
-        self.paw_menu = self.paw_menus.popup(side, at, self.quiet, paused=self._paused())
+        self.paw_menu = self.paw_menus.popup(side, at, self.quiet,
+                                             paused=self.broker.paused if self.broker else False)
 
     def _paw_choice(self, name: str) -> None:
         if name == "inbox":
@@ -607,14 +644,30 @@ class PetApp:
             self.open_costs()
         elif name == "chat":
             self.open_chat()
+        elif name == "dictate":
+            self._show_notice([NO_VOICE if voice.dictate(self.chat_panel) is False else HINT])
         elif name == "pause":
-            self._set_paused(not self._paused())
+            if self.broker is None:
+                self._show_notice([NO_PAUSE])
+            else:
+                self._set_paused(not self.broker.paused)
 
     def _dropped(self, path: Path) -> None:
         try:
-            drop_cwd(path)
+            cwd = drop_cwd(path)
         except DropRefused as e:
             self._show_notice([f"Can't use {path.name or path}: {e}"])
+            return
+        self.chat_panel.open(draft="", cwd=cwd)
+
+    def _check_status(self, sid: str) -> None:
+        item = next((i for i in self._items if i.kind == "stale" and i.session_id == sid), None)
+        if self._down or item is None or (sid, item.created_at) in self._status_asked:
+            return
+        self._status_asked.add((sid, item.created_at))
+        self.messages.enqueue(sid, STATUS_QUESTION, by="pet")
+        self._show_notice([STATUS_QUEUED])
+        self.refresh()
 
     def _decide(self, request_id: str, decision: str) -> None:
         if self.approvals.decide(request_id, decision, by="pet"):
@@ -667,6 +720,8 @@ class PetApp:
         self.cost_timer.stop()
         self.cost_check_timer.stop()
         self.chat.close()
+        if costs.default.on_done is self._costs_cb:
+            costs.default.on_done = None
         if self.broker:
             self.broker.stop()
         self.tray.hide()

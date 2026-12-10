@@ -5,7 +5,7 @@ import time
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel
 
-from petorch.ui.bubble import Bubble, age_text
+from petorch.ui.bubble import Bubble, ItemView, age_text
 from petorch.ui.inbox_panel import InboxPanel
 
 
@@ -241,3 +241,23 @@ def test_cancel_is_held_and_one_shot(app):
     v.hold_buttons(10_000); v.cancel.click(); assert got == [] and not v.cancel.isEnabled()
     v._release(); v.cancel.click(); v.cancel.click(); assert got == ["w1"] and not v.cancel.isEnabled()
     b = Bubble(); b.show_items([InboxItem("dispatched", "", "t", "", 1.0, "w2")]); assert not b._view.cancel.isEnabled()
+
+
+def test_stale_item_check_status(app):
+    got = []
+    v = ItemView(InboxItem("stale", "s1", "alpha", "busy for over 15 min", 1.0))
+    v.check_status.connect(got.append)
+    v.check.click()
+    assert got == ["s1"] and not v.check.isEnabled()
+    assert ItemView(InboxItem("approval", "s2", "ls", "d", 1.0, "r1")).check is None
+
+
+def test_bubble_and_panel_forward_check_status(app):
+    from PySide6.QtCore import Qt
+    stale = InboxItem("stale", "s1", "alpha", "busy for over 15 min", 1.0)
+    b, p, got = Bubble(guard_ms=0), InboxPanel(guard_ms=0), []
+    b.check_status.connect(got.append); p.check_status.connect(got.append)
+    b.show_items([stale]); b._view.check.click()
+    p.set_items([stale]); p._item_rows[0].check.click()
+    assert got == ["s1", "s1"] and b._view.open is not None and b._view.check.focusPolicy() == Qt.NoFocus
+    assert b._view.check.text() == "Check status"
