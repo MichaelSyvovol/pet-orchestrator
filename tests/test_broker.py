@@ -236,3 +236,15 @@ def test_authorised_hook_clears_forbidden_count(broker):
     assert broker.forbidden == 1
     post(broker, f"/h/{TOKEN}/Stop", {"session_id": "s1", "cwd": "x"})
     assert broker.forbidden == 0
+
+
+def test_on_hook_sees_payload_without_tokens(broker):
+    got = []; broker.on_hook = got.append
+    assert post(broker, f"/h/{TOKEN}/PostToolUse", {"session_id": "s1", "cwd": "x", "tool_name": "Bash",
+                                                    "tool_input": {"command": "pytest"}}).status == 200
+    assert got[0].event == "PostToolUse" and got[0].payload["tool_input"]["command"] == "pytest"
+    post(broker, f"/h/{TOKEN}/SessionStart", {"session_id": "s1", "messaging_socket": "p", "messaging_token": "t"})
+    assert "messaging_token" not in got[-1].payload and "messaging_socket" not in got[-1].payload
+    broker.on_hook = lambda ev: 1 / 0
+    assert post(broker, f"/h/{TOKEN}/Stop", {"session_id": "s1", "cwd": "x"}).status == 200
+

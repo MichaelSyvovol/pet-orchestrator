@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from petorch.reactions import DEFAULT_TEST_PATTERNS
+
 log = logging.getLogger(__name__)
 APP_NAME = "pet-orchestrator"
 
@@ -48,6 +50,7 @@ class Settings:
     daily_cost_warn_usd: float | None = None
     telegram_alerts: bool = True
     telegram_inbound: bool = False
+    test_patterns: tuple[str, ...] = DEFAULT_TEST_PATTERNS
 
 
 def _num(v):
@@ -78,6 +81,18 @@ def _bool(v):
     return isinstance(v, bool)
 
 
+def _compiles(p):
+    try:
+        re.compile(p)
+    except re.error:
+        return False
+    return True
+
+
+def _patterns(v):
+    return isinstance(v, list) and 1 <= len(v) <= 50 and all(isinstance(p, str) and _compiles(p) for p in v)
+
+
 _PATH_FIELDS = {"pet_meta", "pet_sheet", "extra_meta", "extra_sheet"}
 _CHECKS = {
     "pet_meta": lambda v: isinstance(v, str),
@@ -101,6 +116,7 @@ _CHECKS = {
     "daily_cost_warn_usd": lambda v: v is None or _num_in(0.5, 10000)(v),
     "telegram_alerts": _bool,
     "telegram_inbound": _bool,
+    "test_patterns": _patterns,
 }
 
 
@@ -129,7 +145,7 @@ def load_settings(path: Path, errors: list[str] | None = None) -> Settings:
             continue
         if k in _PATH_FIELDS and v is not None:
             v = Path(v)
-        elif k == "window_pos" and v is not None:
+        elif k in ("window_pos", "test_patterns") and v is not None:
             v = tuple(v)
         elif k == "approval_timeout_s":
             v = min(max(v, 30), 3000)

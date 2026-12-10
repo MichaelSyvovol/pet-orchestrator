@@ -123,6 +123,27 @@ def start_permission_request_in_thread(broker, session_id, command):
 
 
 @pytest.fixture
+def pet_app(app, tmp_path, monkeypatch):
+    from petorch import app as app_mod, costs
+    from petorch.costs import CostMeter
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    cfg = tmp_path / "roaming" / "pet-orchestrator"
+    cfg.mkdir(parents=True)
+    (cfg / "config.json").write_text(json.dumps({"port": 0, "pet_meta": str(tmp_path / "none.json"),
+                                                  "pet_sheet": str(tmp_path / "none.png"), "scale": 99}), "utf-8")
+    monkeypatch.setattr(app_mod, "register_hotkey", lambda spec, cb: True)
+    monkeypatch.setattr(app_mod, "read_agents", lambda: [])
+    monkeypatch.setattr(costs, "default", CostMeter(which=lambda n: None))
+    a = app_mod.PetApp(app)
+    yield a
+    a.timer.stop()
+    a.shutdown()
+    for w in (a.pet, a.bubble, a.panel):
+        w.hide()
+
+
+@pytest.fixture
 def broker(tmp_path):
     b = Broker(TOKEN, SessionTable(), ApprovalQueue(), History(tmp_path), port=0)
     b.start()
