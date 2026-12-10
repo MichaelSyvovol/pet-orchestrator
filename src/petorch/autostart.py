@@ -1,5 +1,6 @@
 import base64
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -9,6 +10,8 @@ LINK_NAME = "petorch.lnk"
 
 
 def startup_dir(env: Mapping[str, str] = os.environ) -> Path:
+    if not env.get("APPDATA"):
+        raise OSError("APPDATA is not set")
     return Path(env["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
 
 
@@ -23,7 +26,7 @@ def launch_target(exe_dir: Path = Path(sys.executable).parent) -> tuple[Path, st
 
 
 def _q(value) -> str:
-    return "'" + str(value).replace("'", "''") + "'"
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(value)) + "'"
 
 
 def shortcut_script(link: Path, target: Path, args: str, workdir: Path) -> str:

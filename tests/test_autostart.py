@@ -61,3 +61,30 @@ def test_enable_failure_raises(tmp_path):
 
 def test_main_module_exists():
     assert importlib.util.find_spec("petorch.__main__") is not None
+
+
+def test_script_doubles_typographic_quotes():
+    s = shortcut_script(Path(r"C:\S\petorch.lnk"), Path("D:\\O\u2019Brien\\pythonw.exe"), "-m petorch", Path("D:\\O\u2018B\u201a\u201b"))
+    assert "'D:\\O\u2019\u2019Brien\\pythonw.exe'" in s
+    assert "'D:\\O\u2018\u2018B\u201a\u201a\u201b\u201b'" in s
+    assert "$s.Arguments = '-m petorch'" in s
+
+
+def test_enable_script_values_and_cwd(tmp_path):
+    env, exe, seen = {"APPDATA": str(tmp_path)}, tmp_path / "O\u2019B", {}
+    exe.mkdir(); (exe / "pythonw.exe").write_bytes(b"")
+    def run(args, **kw):
+        seen.update(args=args, kw=kw)
+        link = startup_dir(env) / LINK_NAME
+        link.write_bytes(b"lnk")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    enable(env, run=run, exe_dir=exe)
+    script = base64.b64decode(seen["args"][4]).decode("utf-16-le")
+    assert "$s.Arguments = '-m petorch'" in script
+    assert f"$s.WorkingDirectory = '{str(exe).replace(chr(0x2019), chr(0x2019) * 2)}'" in script
+    assert seen["kw"]["cwd"] == exe
+
+
+def test_missing_appdata_raises_oserror():
+    with pytest.raises(OSError):
+        startup_dir({})
