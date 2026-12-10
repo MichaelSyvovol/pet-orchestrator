@@ -19,6 +19,7 @@ from petorch.atlas import AnimationSet, AtlasError, load_atlas
 from petorch.broker import Broker
 from petorch.config import Settings, app_dirs, hook_token, load_settings, save_setting, save_window_pos
 from petorch.costs import NPX_TIMEOUT_S
+from petorch.costwarn import CostWatch
 from petorch.dispatch import Dispatcher, git_toplevel, run_launch, run_stop
 from petorch.digest import POLL_MS, DigestTrigger, build_digest, idle_seconds, last_digest_date
 from petorch.eyes import LOOK_FOR_S, LOOK_PERIOD_S, eye_angle, target_session
@@ -83,6 +84,7 @@ class _Bridge(QObject):
     chat_text = Signal(str)
     chat_done = Signal(object)
     undecided = Signal(str, str)
+    cost_warned = Signal(float, float)
 
 
 def load_animations(s: Settings) -> tuple[AnimationSet | None, list[str]]:
@@ -131,10 +133,13 @@ class PetApp:
         self.bridge.chat_text.connect(self._chat_text, Qt.QueuedConnection)
         self.bridge.chat_done.connect(self._chat_done, Qt.QueuedConnection)
         self.bridge.undecided.connect(self._undecided, Qt.QueuedConnection)
+        self.bridge.cost_warned.connect(self._cost_warned, Qt.QueuedConnection)
         self._orch_ids: set[str] = set()
         self._digest_due = False
         self._items: list[InboxItem] = []
         self.cost_item: InboxItem | None = None
+        self._cost_day: date | None = None
+        self._cost_checking = False
         self._pump_lock = threading.Lock()
         self._need_cost = False
         self._chat_shown = (False, 0)
@@ -194,6 +199,8 @@ class PetApp:
                                      paused=self._paused, launch=run_launch, stop=self._stop_async,
                                      toplevel=git_toplevel)
         self.messages = MessageQueue(history=self.history)
+        self.cost_watch = CostWatch(lambda: self.settings.daily_cost_warn_usd, lambda: costs.today_total_usd(),
+                                    self.alerts, self.bridge.cost_warned.emit)
         self.broker: Broker | None = None
         try:
             token = hook_token(dirs.config_dir)
@@ -243,6 +250,10 @@ class PetApp:
         self.cost_timer.timeout.connect(lambda: costs.default.refresh_async(300))
         self.cost_timer.start()
         costs.default.refresh_async(300)
+        self.cost_check_timer = QTimer(interval=COST_REFRESH_MS)
+        self.cost_check_timer.timeout.connect(self.check_cost)
+        self.cost_check_timer.start()
+        QTimer.singleShot(10_000, self.check_cost)
         self.pet.show()
         self.poll()
         self.transient.show("waving", WAVE_S)
@@ -318,6 +329,29 @@ class PetApp:
                 self._pump_lock.release()
 
         threading.Thread(target=work, daemon=True).start()
+
+    def check_cost(self) -> None:
+        if self._down or self._cost_checking:
+            return
+        self._cost_checking = True
+
+        def work() -> None:
+            try:
+                self.cost_watch.check()
+            finally:
+                self._cost_checking = False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _cost_warned(self, total: float, threshold: float) -> None:
+        if self._down:
+            return
+        title, detail = f"Cost passed ${threshold:.2f}", f"Today's estimate ${total:.2f} (list price)"
+        self._cost_day = date.today()
+        self.cost_item = InboxItem("cost", "", title, detail, time.time())
+        if not self.quiet:
+            self.tray.showMessage("Pet Orchestrator", f"{title}\n{detail}")
+        self.refresh()
 
     def current_items(self) -> list[InboxItem]:
         return self._items
@@ -482,6 +516,8 @@ class PetApp:
                 self.messages.mark_busy(s.session_id)
         pending = self.approvals.pending()
         self._pump({a.session_id for a in pending})
+        if self.cost_item and self._cost_day != date.today():
+            self.cost_item = None
         items = self.tracker.items(self.table, self.approvals, now) + build_extra_items(
             self.dispatcher, self.messages, self.cost_item)
         self._items = items
@@ -629,6 +665,7 @@ class PetApp:
         self.eye_timer.stop()
         self.digest_timer.stop()
         self.cost_timer.stop()
+        self.cost_check_timer.stop()
         self.chat.close()
         if self.broker:
             self.broker.stop()
