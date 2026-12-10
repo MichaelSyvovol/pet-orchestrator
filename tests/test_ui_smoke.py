@@ -1,8 +1,10 @@
 import pytest
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
 
 from petorch.config import Settings
-from petorch.hotkey import parse_hotkey
+from petorch.atlas import AnimationSet, Atlas, Row
+from petorch.hotkey import parse_hotkey, register_hotkey
 from petorch.ui.pet_window import PetWindow
 from petorch.ui.sprite import SpriteView
 from petorch.ui.tray import Tray
@@ -64,3 +66,53 @@ def test_parse_hotkey():
     assert parse_hotkey("Alt+Win+C") == (0x0001 | 0x0008, ord("C"))
     with pytest.raises(ValueError):
         parse_hotkey("C")
+
+
+def _opaque(img):
+    return any(img.pixelColor(x, y).alpha() for x in range(img.width()) for y in range(img.height()))
+
+
+@pytest.mark.parametrize("garbage", [False, True])
+def test_bad_sheet_shows_placeholder(app, tmp_path, garbage):
+    sheet = tmp_path / "s.png"
+    if garbage:
+        sheet.write_bytes(b"not a png")
+    atlas = Atlas(sheet, 8, 192, 208, {"idle": Row("idle", 0, 6)})
+    v = SpriteView(AnimationSet(atlas), 0.5)
+    v.set_state("running")
+    assert _opaque(v.grab().toImage())
+
+
+def test_missing_row_falls_back(app, animations):
+    v = SpriteView(animations, 0.5)
+    v.set_state("failed")
+    assert v.current()[0] == "idle"
+
+
+def test_badge_painted_and_in_mask(app, animations):
+    v = SpriteView(animations, 0.5)
+    w = PetWindow(v, Settings())
+    w.set_badge(3)
+    r = v._badge_rect()
+    c = QPoint(r.right() - 3, r.center().y())
+    assert v.mask().contains(c)
+    px = v.grab().toImage().pixelColor(c.x(), c.y())
+    assert (px.red(), px.green(), px.blue()) == (220, 40, 40)
+
+
+def test_click_vs_drag(app, animations):
+    w = PetWindow(SpriteView(animations, 0.5), Settings())
+    w.show()
+    clicks, moves = [], []
+    w.clicked.connect(lambda: clicks.append(1))
+    w.moved.connect(moves.append)
+    QTest.mouseClick(w, Qt.LeftButton, pos=QPoint(40, 40))
+    assert clicks and not moves
+    QTest.mousePress(w, Qt.LeftButton, pos=QPoint(40, 40))
+    QTest.mouseMove(w, QPoint(80, 40))
+    QTest.mouseRelease(w, Qt.LeftButton, pos=QPoint(80, 40))
+    assert len(clicks) == 1 and moves
+
+
+def test_register_hotkey_bad_spec():
+    assert register_hotkey("C", lambda: None) is False

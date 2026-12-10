@@ -40,7 +40,10 @@ _filter: _Filter | None = None  # kept alive for the process lifetime
 
 def register_hotkey(spec: str, callback: Callable[[], None]) -> bool:
     global _filter
-    mods, vk = parse_hotkey(spec)
+    try:
+        mods, vk = parse_hotkey(spec)
+    except ValueError:
+        return False
     if not ctypes.windll.user32.RegisterHotKey(None, _HOTKEY_ID, mods, vk):
         return False
     _filter = _Filter(callback)

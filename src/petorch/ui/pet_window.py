@@ -1,6 +1,5 @@
 from PySide6.QtCore import QPoint, Qt, Signal
-from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from petorch.config import Settings
 from petorch.ui.sprite import SpriteView
@@ -17,8 +16,8 @@ class PetWindow(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(sprite)
-        self._badge = 0
         self._drag_from: QPoint | None = None
+        self._press_at: QPoint | None = None
         self._prev_state: str | None = None
         self._dragged = False
         if settings.window_pos:
@@ -30,13 +29,12 @@ class PetWindow(QWidget):
             self.setMask(self.sprite.mask())
 
     def set_badge(self, count: int) -> None:
-        self._badge = count
-        self.update()
+        self.sprite.set_badge(count)
 
     def drag_to(self, pos: QPoint, last: QPoint) -> None:
         dx = pos.x() - last.x()
         if self._prev_state is None:
-            self._prev_state = self.sprite._state
+            self._prev_state = self.sprite.state
         if dx:
             self.sprite.set_state("running-right" if dx > 0 else "running-left")
         self.move(self.pos() + (pos - last))
@@ -50,11 +48,14 @@ class PetWindow(QWidget):
 
     def mousePressEvent(self, e) -> None:
         if e.button() == Qt.LeftButton:
-            self._drag_from, self._dragged = e.globalPosition().toPoint(), False
+            self._drag_from = self._press_at = e.globalPosition().toPoint()
+            self._dragged = False
 
     def mouseMoveEvent(self, e) -> None:
         if self._drag_from is not None:
             now = e.globalPosition().toPoint()
+            if not self._dragged and (now - self._press_at).manhattanLength() < QApplication.startDragDistance():
+                return
             self.drag_to(now, self._drag_from)
             self._drag_from = now
 
@@ -67,14 +68,3 @@ class PetWindow(QWidget):
             self.moved.emit(self.pos())
         else:
             self.clicked.emit()
-
-    def paintEvent(self, _event) -> None:
-        if self._badge > 0:
-            p = QPainter(self)
-            p.setRenderHint(QPainter.Antialiasing)
-            r = 9
-            p.setBrush(QColor(220, 40, 40))
-            p.setPen(Qt.NoPen)
-            p.drawEllipse(self.width() - 2 * r, 0, 2 * r, 2 * r)
-            p.setPen(Qt.white)
-            p.drawText(self.width() - 2 * r, 0, 2 * r, 2 * r, Qt.AlignCenter, str(min(self._badge, 99)))
