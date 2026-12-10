@@ -1,0 +1,9 @@
+[
+ {"id": "15baea21", "cwd": "D:\\work", "kind": "background", "startedAt": 1796422941228, "sessionId": "15baea21-d861-4d92-9bfc-d20224acc56a", "name": "refactor parser", "state": "blocked"},
+ {"id": "2c7e90ab", "cwd": "D:\\work\\alpha", "kind": "background", "startedAt": 1796422951228, "sessionId": "2c7e90ab-1111-4222-8333-444455556666", "name": "nightly build", "state": "busy"},
+ {"id": "9d41f3c0", "cwd": "D:\\work\\beta", "kind": "background", "startedAt": 1796422961228, "sessionId": "9d41f3c0-aaaa-4bbb-8ccc-ddddeeeeffff", "name": "docs sweep", "state": "done"},
+ {"pid": 14300, "cwd": "d:\\work", "kind": "interactive", "startedAt": 1796794039695, "sessionId": "15baea21-d861-4d92-9bfc-d20224acc56a", "name": "refactor parser", "status": "idle"},
+ {"pid": 15120, "cwd": "d:\\work\\alpha", "kind": "interactive", "startedAt": 1796794049695, "sessionId": "a1b2c3d4-0000-4111-8222-333344445555", "name": "fix flaky test", "status": "busy"},
+ {"pid": 16044, "cwd": "d:\\work\\beta", "kind": "interactive", "startedAt": 1796794059695, "sessionId": "b2c3d4e5-0000-4111-8222-333344445555", "name": "write release notes", "status": "idle"},
+ {"pid": 17788, "cwd": "d:\\work\\gamma", "kind": "interactive", "startedAt": 1796794069695, "sessionId": "c3d4e5f6-0000-4111-8222-333344445555", "name": "explore api", "status": "busy"}
+]

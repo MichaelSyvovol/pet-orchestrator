@@ -1,0 +1,154 @@
+import json
+import logging
+import os
+import secrets
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+APP_NAME = "pet-orchestrator"
+
+
+class SettingsError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class AppDirs:
+    config_dir: Path
+    data_dir: Path
+
+
+def app_dirs(env: Mapping[str, str] = os.environ) -> AppDirs:
+    return AppDirs(Path(env["APPDATA"]) / APP_NAME, Path(env["LOCALAPPDATA"]) / APP_NAME)
+
+
+@dataclass(frozen=True)
+class Settings:
+    pet_meta: Path = Path(r"D:\work\pet-run-kumamon\pet_request.json")
+    pet_sheet: Path = Path(r"D:\work\pet-run-kumamon\final\spritesheet-extended.png")
+    extra_meta: Path | None = None
+    extra_sheet: Path | None = None
+    scale: float = 0.5
+    hotkey: str = "Alt+Win+C"
+    port: int = 47823
+    poll_seconds: float = 2.0
+    stale_minutes: int = 15
+    approval_timeout_s: int = 600
+    history_days: int = 30
+    sleep_start_hour: int = 0
+    sleep_end_hour: int = 7
+    sleep_idle_minutes: int = 30
+    window_pos: tuple[int, int] | None = None
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _num_in(lo, hi):
+    return lambda v: _num(v) and lo <= v <= hi
+
+
+def _int_in(lo, hi):
+    return lambda v: _int(v) and lo <= v <= hi
+
+
+def _pos(v):
+    return isinstance(v, (list, tuple)) and len(v) == 2 and all(map(_int, v))
+
+
+_PATH_FIELDS = {"pet_meta", "pet_sheet", "extra_meta", "extra_sheet"}
+_CHECKS = {
+    "pet_meta": lambda v: isinstance(v, str),
+    "pet_sheet": lambda v: isinstance(v, str),
+    "extra_meta": lambda v: v is None or isinstance(v, str),
+    "extra_sheet": lambda v: v is None or isinstance(v, str),
+    "scale": _num_in(0.1, 4),
+    "hotkey": lambda v: isinstance(v, str),
+    "port": _int,
+    "poll_seconds": _num_in(0.5, 60),
+    "stale_minutes": _int_in(1, 1440),
+    "approval_timeout_s": _int,
+    "history_days": _int_in(1, 3650),
+    "sleep_start_hour": _int_in(0, 23),
+    "sleep_end_hour": _int_in(0, 23),
+    "sleep_idle_minutes": _int_in(1, 1440),
+    "window_pos": lambda v: v is None or _pos(v),
+}
+
+
+def load_settings(path: Path, errors: list[str] | None = None) -> Settings:
+    def bad(message: str) -> None:
+        log.error("bad settings %s: %s", path, SettingsError(message))
+        if errors is not None:
+            errors.append(f"bad settings {path}: {message}")
+
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return Settings()
+    except (OSError, ValueError) as e:
+        bad(str(e))
+        return Settings()
+    if not isinstance(raw, dict):
+        bad("root must be an object")
+        return Settings()
+    kw = {}
+    for k, v in raw.items():
+        if k not in _CHECKS:
+            continue
+        if not _CHECKS[k](v):
+            bad(f"bad value for {k}: {v!r}")
+            continue
+        if k in _PATH_FIELDS and v is not None:
+            v = Path(v)
+        elif k == "window_pos" and v is not None:
+            v = tuple(v)
+        elif k == "approval_timeout_s":
+            v = min(max(v, 30), 3000)
+        kw[k] = v
+    return Settings(**kw)
+
+
+def save_settings(settings: Settings, path: Path) -> None:
+    data = {k: str(v) if isinstance(v, Path) else v for k, v in asdict(settings).items()}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def hook_token(config_dir: Path) -> str:
+    p = config_dir / "hook-token"
+    if p.exists():
+        return p.read_text(encoding="utf-8").strip()
+    config_dir.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_urlsafe(24)
+    p.write_text(token, encoding="utf-8")
+    return token
+
+
+def save_window_pos(path: Path, pos: tuple[int, int]) -> bool:
+    """Set only window_pos in the raw JSON; never overwrite a file we cannot parse."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raw = {}
+    except (OSError, ValueError):
+        return False
+    if not isinstance(raw, dict):
+        return False
+    raw["window_pos"] = list(pos)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        return False
+    return True

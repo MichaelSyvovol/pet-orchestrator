@@ -1,0 +1,21 @@
+from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+
+TITLE = "Pet Orchestrator"
+
+
+class Tray(QSystemTrayIcon):
+    def __init__(self, icon: QIcon | None = None, parent=None):
+        if icon is None:
+            pm = QPixmap(16, 16)
+            pm.fill(QColor(200, 50, 50))
+            icon = QIcon(pm)
+        super().__init__(icon, parent)
+        self.menu = QMenu()
+        self.show_action = self.menu.addAction("Show")
+        self.quit_action = self.menu.addAction("Quit")
+        self.setContextMenu(self.menu)
+        self.setToolTip(TITLE)
+
+    def set_error(self, text: str | None) -> None:
+        self.setToolTip(TITLE if text is None else f"{TITLE}\n{text}")
