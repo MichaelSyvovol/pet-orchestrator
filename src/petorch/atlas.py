@@ -38,13 +38,19 @@ def load_atlas(meta: Path, sheet: Path) -> Atlas:
         data = json.loads(meta.read_text(encoding="utf-8"))
         a = data["atlas"]
         rows = {r["state"]: Row(r["state"], _count(r["row"], 0), _count(r["frames"], 1)) for r in data["rows"]}
-        return Atlas(sheet, _count(a["columns"], 1), _count(a["cell_width"], 1), _count(a["cell_height"], 1), rows)
+        columns = _count(a["columns"], 1)
+        for r in rows.values():
+            if r.frames > columns:
+                raise ValueError(f"row {r.state!r} has {r.frames} frames but only {columns} columns")
+        return Atlas(sheet, columns, _count(a["cell_width"], 1), _count(a["cell_height"], 1), rows)
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise AtlasError(f"bad atlas metadata {meta}: {e!r}") from e
 
 
 class AnimationSet:
     def __init__(self, base: Atlas, extra: Atlas | None = None):
+        if extra and (extra.cell_w, extra.cell_h) != (base.cell_w, base.cell_h):
+            raise AtlasError(f"extra atlas cell size {extra.cell_w}x{extra.cell_h} differs from base {base.cell_w}x{base.cell_h}")
         self.base, self.extra = base, extra
 
     def resolve(self, state: str) -> tuple[Atlas, Row]:
