@@ -18,3 +18,8 @@ def test_snippet_timeouts_and_quoting():
     assert s["Stop"][0]["hooks"][0]["timeout"] == 5
     assert s["PostToolUseFailure"][0]["hooks"][0]["timeout"] == 5
     assert "matcher" not in s["Stop"][0]
+
+
+def test_permission_timeout_follows_approval_timeout():
+    s = hooks_snippet(1, "T", r"C:\py\python.exe", r"C:\py\s.py", approval_timeout_s=30)["hooks"]
+    assert s["PermissionRequest"][0]["hooks"][0]["timeout"] == 50

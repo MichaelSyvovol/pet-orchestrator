@@ -91,6 +91,8 @@ def load_settings(path: Path) -> Settings:
             v = Path(v)
         elif k == "window_pos" and v is not None:
             v = tuple(v)
+        elif k == "approval_timeout_s":
+            v = min(max(v, 30), 3000)
         kw[k] = v
     return Settings(**kw)
 

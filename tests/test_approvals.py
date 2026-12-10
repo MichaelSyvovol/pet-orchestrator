@@ -80,3 +80,10 @@ def test_id_collision_regenerates(monkeypatch):
     a = q.create("s1", "Bash", {"command": "x"}); b = q.create("s1", "Bash", {"command": "y"})
     assert (a.request_id, b.request_id) == ("aaaaaa", "bbbbbb")
     assert q.pending() == [a, b]
+
+
+def test_timeout_reason_follows_timeout():
+    for timeout_s, want in [(30, "no answer in 30 s"), (90, "no answer in 90 s"), (1200, "no answer in 20 min")]:
+        t = [0.0]; q = ApprovalQueue(clock=lambda: t[0])
+        a = q.create("s1", "Bash", {"command": "x"}, timeout_s=timeout_s); t[0] = timeout_s + 1.0
+        assert f"({want})" in hook_response(q.wait(a.request_id))["hookSpecificOutput"]["decision"]["message"]

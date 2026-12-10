@@ -53,3 +53,10 @@ def test_path_fields_roundtrip(tmp_path):
     s = replace(Settings(), pet_meta=Path(r"D:\x\a.json"), extra_meta=Path(r"D:\x\b.json"))
     save_settings(s, p)
     assert load_settings(p) == s
+
+
+def test_approval_timeout_clamped(tmp_path):
+    p = tmp_path / "config.json"
+    for raw, want in [(5, 30), (99999, 3000), (120, 120)]:
+        p.write_text(json.dumps({"approval_timeout_s": raw}), encoding="utf-8")
+        assert load_settings(p).approval_timeout_s == want

@@ -9,9 +9,9 @@ _HTTP = ("UserPromptSubmit", "Notification", "Stop", "StopFailure", "PermissionR
          "PermissionDenied", "SessionEnd")
 
 
-def hooks_snippet(port: int, token: str, python_exe: str, script_path: str) -> dict:
+def hooks_snippet(port: int, token: str, python_exe: str, script_path: str, approval_timeout_s: int = 600) -> dict:
     def http(event: str) -> dict:
-        timeout = 620 if event == "PermissionRequest" else 5  # broker auto-skips at 600 s
+        timeout = approval_timeout_s + 20 if event == "PermissionRequest" else 5
         return {"type": "http", "url": f"http://127.0.0.1:{port}/h/{token}/{event}", "timeout": timeout}
 
     hooks = {"SessionStart": [{"hooks": [
@@ -25,9 +25,9 @@ def hooks_snippet(port: int, token: str, python_exe: str, script_path: str) -> d
 
 def main() -> int:
     d = app_dirs().config_dir
-    port = load_settings(d / "config.json").port
-    print(json.dumps(hooks_snippet(port, hook_token(d), sys._base_executable,
-                                     str(Path(session_start.__file__).resolve())), indent=2))
+    s = load_settings(d / "config.json")
+    print(json.dumps(hooks_snippet(s.port, hook_token(d), sys._base_executable,
+                                   str(Path(session_start.__file__).resolve()), s.approval_timeout_s), indent=2))
     return 0
 
 

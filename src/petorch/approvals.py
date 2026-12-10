@@ -12,7 +12,11 @@ SKIP_MESSAGE = (
     "Report this step as blocked and continue with what does not depend on it."
 )
 REASON_MANUAL = "manual"
-REASON_TIMEOUT = "no answer in 10 min"
+
+
+def timeout_reason(seconds: float) -> str:
+    s = round(seconds)
+    return f"no answer in {s // 60} min" if s % 60 == 0 else f"no answer in {s} s"
 
 
 @dataclass
@@ -140,7 +144,7 @@ def hook_response(a: Approval) -> dict | None:
     if a.decision == "accept":
         decision: dict = {"behavior": "allow"}
     elif a.decision == "skip":
-        reason = REASON_TIMEOUT if a.decided_by == "timeout" else REASON_MANUAL
+        reason = timeout_reason(a.expires_at - a.created_at) if a.decided_by == "timeout" else REASON_MANUAL
         decision = {"behavior": "deny", "message": SKIP_MESSAGE.format(reason=reason)}
     else:
         return None
