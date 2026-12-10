@@ -37,6 +37,7 @@ class SessionRow(QFrame):
 class InboxPanel(QWidget):
     decided = Signal(str, str)
     open_session = Signal(str)
+    cancelled = Signal(str)
 
     def __init__(self, clock=time.time, guard_ms: int = GUARD_MS, parent=None):
         super().__init__(parent, Qt.Tool)
@@ -82,10 +83,14 @@ class InboxPanel(QWidget):
             row = ItemView(item, self._clock, full=True)
             row.decided.connect(self.decided)
             row.open_session.connect(self.open_session)
+            row.cancelled.connect(self.cancelled)
             self._add(self._inbox, row)
             self._item_rows.append(row)
             if changed:
                 row.hold_buttons(self._guard_ms)
+
+    def rebuild(self) -> None:
+        self._item_key = None
 
     def set_sessions(self, sessions: list[Session]) -> None:
         key = (tuple(replace(s) for s in sessions), int(self._clock() // 60))

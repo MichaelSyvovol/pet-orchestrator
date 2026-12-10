@@ -124,3 +124,21 @@ def test_click_vs_drag(app, animations):
 
 def test_register_hotkey_bad_spec():
     assert register_hotkey("C", lambda: None) is False
+
+
+def test_sprite_tag(app, animations):
+    v = SpriteView(animations, 0.5); v.set_tag("Opus"); assert v._tag == "Opus"; v.set_tag(None); assert v._tag is None
+
+
+def test_sprite_tag_in_mask(app, animations):
+    v = SpriteView(animations, 0.5); v.set_tag("Paused")
+    assert v.mask().contains(QPoint(2, 2))
+    v.set_tag(None); assert not v.mask().contains(QPoint(2, 2))
+
+
+def test_tray_pause_and_telegram_before_quit(app):
+    t = Tray(); acts = t.menu.actions()
+    assert acts[-1] is t.quit_action and acts.index(t.pause_action) < acts.index(t.tg_action) < len(acts) - 1
+    assert t.pause_action.isCheckable() and t.tg_action.text() == "Start Telegram chat"
+    t.set_telegram(True); assert t.tg_action.text() == "Telegram chat: running" and not t.tg_action.isEnabled()
+    t.set_telegram(False); assert t.tg_action.text() == "Start Telegram chat" and t.tg_action.isEnabled()
