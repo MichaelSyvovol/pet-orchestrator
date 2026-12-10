@@ -75,6 +75,8 @@ class Broker:
                         broker.forbidden += 1
                         self.close_connection = True
                         return self._reply(403, {})
+                    if kind == "h":
+                        broker.forbidden = 0
                     if method == "GET":
                         if kind == "api" and name == "sessions":
                             return self._reply(200, [asdict(s) for s in broker.table.sessions()])

@@ -229,3 +229,10 @@ def test_decide_accepts_cli(broker):
     assert post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, "decision": "skip", "by": "cli"}).json() == {"ok": True}
     held()
     assert a.decided_by == "cli"
+
+
+def test_authorised_hook_clears_forbidden_count(broker):
+    post(broker, "/h/wrong/Stop", {"session_id": "s1", "cwd": "x"})
+    assert broker.forbidden == 1
+    post(broker, f"/h/{TOKEN}/Stop", {"session_id": "s1", "cwd": "x"})
+    assert broker.forbidden == 0

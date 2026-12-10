@@ -38,3 +38,6 @@ def test_token_mismatch_shown_in_tray(pet_app):
     assert post(pet_app.broker, "/h/wrong/Stop", {"session_id": "s1"}).status == 403
     pet_app.refresh()
     assert app_mod.TOKEN_MISMATCH in pet_app.tray.toolTip()
+    assert post(pet_app.broker, f"/h/{pet_app.broker._token}/Stop", {"session_id": "s1", "cwd": "x"}).status == 200
+    pet_app.refresh()
+    assert app_mod.TOKEN_MISMATCH not in pet_app.tray.toolTip()
