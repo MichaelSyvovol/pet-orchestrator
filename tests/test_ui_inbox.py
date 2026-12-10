@@ -155,3 +155,16 @@ def test_long_command_fully_visible(app):
     assert p.row_text(0) == cmd and p._item_rows[0].title.wordWrap()
     b = Bubble(guard_ms=0); b.show_items([item])
     assert b.title_text() == cmd[:120] + "…" and b._view.title.toolTip() == cmd
+
+
+def test_open_button_for_non_approval_items(app):
+    b = Bubble(guard_ms=0); b.show_items([InboxItem("blocked", "s7", "n", "Needs input in terminal", 1.0)])
+    seen = []; b.open_session.connect(seen.append); b.open_button().click()
+    assert seen == ["s7"] and not b.has_buttons()
+    b.show_items([InboxItem("approval", "s8", "t", "", 1.0, "r1")])
+    assert b.open_button() is None
+
+
+def test_rows_show_folder(app):
+    p = InboxPanel(guard_ms=0); p.set_items([InboxItem("failed", "s1", "n", "", 1.0, folder="proj")])
+    assert p._item_rows[0].folder.text() == "proj"

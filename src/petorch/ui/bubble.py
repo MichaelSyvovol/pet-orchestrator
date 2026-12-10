@@ -52,17 +52,24 @@ class ItemView(QFrame):
         self.detail = plain_label(shown(item.detail))
         if self.title.text() != item.title:
             self.title.setToolTip(item.title)
+        self.folder = plain_label(item.folder)
+        self.folder.setVisible(bool(item.folder))
         col.addWidget(self.title)
         col.addWidget(self.detail)
+        col.addWidget(self.folder)
         lay.addLayout(col, 1)
         lay.addWidget(plain_label(age_text(clock() - item.created_at)), 0, Qt.AlignTop)
-        self.accept = self.skip = None
+        self.accept = self.skip = self.open = None
         if item.kind == "approval" and item.request_id:
             self.accept, self.skip = QPushButton("Accept"), QPushButton("Skip")
             self.accept.clicked.connect(lambda: self._decide("accept"))
             self.skip.clicked.connect(lambda: self._decide("skip"))
             lay.addWidget(self.accept, 0, Qt.AlignTop)
             lay.addWidget(self.skip, 0, Qt.AlignTop)
+        else:
+            self.open = QPushButton("Open")
+            self.open.clicked.connect(self.click_body)
+            lay.addWidget(self.open, 0, Qt.AlignTop)
 
     def _set_buttons(self, enabled: bool) -> None:
         self.accept.setEnabled(enabled)
@@ -154,6 +161,9 @@ class Bubble(QWidget):
 
     def skip_button(self) -> QPushButton:
         return self._view.skip
+
+    def open_button(self) -> QPushButton | None:
+        return self._view.open
 
     def click_body(self) -> None:
         self._view.click_body()

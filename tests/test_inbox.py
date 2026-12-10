@@ -31,3 +31,12 @@ def test_blocked_ranks_after_approvals():
     items = [InboxItem("auto-skipped", "e", "", "", 3), InboxItem("blocked", "b", "", "", 1),
              InboxItem("approval", "a", "", "", 0, "r")]
     assert [i.kind for i in order(items)] == ["approval", "blocked", "auto-skipped"]
+
+
+def test_items_carry_cwd_basename():
+    t, q = SessionTable(), ApprovalQueue(clock=lambda: 0.0)
+    t.apply_agents([{"sessionId": "s1", "kind": "background", "state": "blocked", "cwd": "D:\\w\\proj"}], now=5.0)
+    t.apply_agents([{"sessionId": "s1", "kind": "background", "state": "blocked", "cwd": "D:\\w\\proj"},
+                    {"sessionId": "s2", "kind": "background", "state": "busy", "cwd": "D:/x/other/"}], now=5.0)
+    q.create("s2", "Bash", {"command": "ls"})
+    assert {(i.session_id, i.folder) for i in build_inbox_items(t, q, now=6.0)} == {("s1", "proj"), ("s2", "other")}

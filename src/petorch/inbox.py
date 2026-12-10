@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import PureWindowsPath
 from typing import Literal
 
 from petorch.approvals import ApprovalQueue
@@ -16,6 +17,7 @@ class InboxItem:
     detail: str
     created_at: float
     request_id: str | None = None
+    folder: str = ""
 
 
 def order(items: list[InboxItem]) -> list[InboxItem]:
@@ -46,4 +48,5 @@ def build_inbox_items(table: SessionTable, approvals: ApprovalQueue, now: float,
                         s.last_event_at) for s in table.stale(now, stale_minutes)]
     items += [InboxItem("finished", s.session_id, name(s.session_id), "finished", s.last_event_at)
               for s in sessions.values() if s.session_id in finished and s.status == "idle"]
-    return items
+    return [replace(i, folder=PureWindowsPath(sessions[i.session_id].cwd).name if i.session_id in sessions else "")
+            for i in items]
