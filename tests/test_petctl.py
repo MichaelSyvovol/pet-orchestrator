@@ -1,6 +1,9 @@
+import os
+import subprocess
+import sys
 from dataclasses import replace
 
-from conftest import TOKEN, start_permission_request_in_thread, wait_until
+from conftest import TOKEN, post, start_permission_request_in_thread, wait_until
 from petorch import petctl
 from petorch.config import Settings, save_settings
 
@@ -41,3 +44,12 @@ def test_petctl_status_and_pending(broker, monkeypatch, tmp_path, capsys):
     assert petctl.main(["pending"]) == 0
     assert "git push" in capsys.readouterr().out
     assert petctl.main(["decide", "nope", "accept"]) == 1
+
+
+def test_petctl_piped_output_is_utf8(broker, monkeypatch, tmp_path):
+    _setup(tmp_path, monkeypatch, broker.port)
+    post(broker, f"/h/{TOKEN}/UserPromptSubmit", {"session_id": "s1", "cwd": r"D:\робота"})
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+    env["APPDATA"] = str(tmp_path)
+    r = subprocess.run([sys.executable, "-m", "petorch.petctl", "status"], capture_output=True, env=env, timeout=30)
+    assert r.returncode == 0 and r"D:\робота" in r.stdout.decode("utf-8")

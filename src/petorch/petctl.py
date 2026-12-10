@@ -16,6 +16,7 @@ def _call(base: str, path: str, body: dict | None = None):
 
 
 def main(argv: list[str] | None = None) -> int:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = sys.argv[1:] if argv is None else argv
     if not (args == ["status"] or args == ["pending"] or (len(args) == 3 and args[0] == "decide"
                                                           and args[2] in ("accept", "skip"))):
@@ -47,3 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     if not rows:
         print("no sessions" if args[0] == "status" else "nothing pending")
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
