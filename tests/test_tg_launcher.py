@@ -1,39 +1,41 @@
 import os
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
 
 from petorch.orchestrator import ORCH_FLAGS
 from petorch.sessions import Session
-from petorch.tg_launcher import TG_REPLY_TOOL, is_running, launch, launch_argv
+from petorch.tg_launcher import TG_REPLY_TOOL, claude_argv, is_running, launch
 
 
-def test_argv_with_and_without_wt(tmp_path):
+def test_claude_argv(tmp_path):
     f = tmp_path / "o.md"
-    a = launch_argv("fable", f, r"C:\wt.exe")
-    assert a[:7] == [r"C:\wt.exe", "-w", "new", "--minimized", "new-tab", "--title", "orchestrator-tg"]
-    assert a[7:13] == ["claude", "--channels", "plugin:telegram@claude-plugins-official", "-n", "orchestrator-tg", "--model"]
+    a = claude_argv("fable", f)
+    assert a[:6] == ["claude", "--channels", "plugin:telegram@claude-plugins-official", "-n", "orchestrator-tg", "--model"]
     assert str(f) in a and a[-2:] == ["--allowedTools", TG_REPLY_TOOL] and all(x in a for x in ORCH_FLAGS)
-    b = launch_argv("fable", f, None)
-    assert b[:6] == ["cmd", "/c", "start", "orchestrator-tg", "/min", "claude"]
 
 
-def test_launch_uses_scripts_path_and_survives_oserror(tmp_path):
+def test_launch_direct_minimized_console_and_survives_oserror(tmp_path):
     seen = {}
-    assert launch("fable", tmp_path / "o.md", popen=lambda argv, env, cwd: seen.update(argv=argv, env=env, cwd=cwd))
+    f = tmp_path / "o.md"
+    assert launch("fable", f, token="tg-secret", popen=lambda argv, **kw: seen.update(argv=argv, **kw))
+    assert seen["argv"] == claude_argv("fable", f) and "tg-secret" not in " ".join(seen["argv"])
     assert seen["env"]["PATH"].startswith(str(Path(sys.executable).parent)) and seen["cwd"] == r"D:\work"
-    assert seen["argv"][:3] == ["cmd", "/c", "start"]
+    assert seen["creationflags"] & subprocess.CREATE_NEW_CONSOLE
+    si = seen["startupinfo"]
+    assert si.dwFlags & subprocess.STARTF_USESHOWWINDOW and si.wShowWindow == 7
 
     def boom(*a, **k):
         raise OSError
 
-    assert launch("fable", tmp_path / "o.md", popen=boom) is False
+    assert launch("fable", f, popen=boom) is False
 
 
 def test_launch_token_goes_to_child_env_only(tmp_path, monkeypatch):
     monkeypatch.setenv("PETORCH_TOKEN", "inherited")
     seen = {}
-    grab = lambda argv, env, cwd: seen.update(env=env)
+    grab = lambda argv, env, **kw: seen.update(env=env)
     assert launch("fable", tmp_path / "o.md", token="tg-secret", popen=grab)
     assert seen["env"]["PETORCH_TOKEN"] == "tg-secret" and os.environ["PETORCH_TOKEN"] == "inherited"
     assert launch("fable", tmp_path / "o.md", popen=grab)

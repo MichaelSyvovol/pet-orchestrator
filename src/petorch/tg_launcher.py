@@ -15,19 +15,17 @@ def claude_argv(model: str, instructions: Path) -> list[str]:
             "--append-system-prompt-file", str(instructions), *ORCH_FLAGS, "--allowedTools", TG_REPLY_TOOL]
 
 
-def launch_argv(model: str, instructions: Path, wt: str | None) -> list[str]:
-    if wt:
-        return [wt, "-w", "new", "--minimized", "new-tab", "--title", TG_NAME, *claude_argv(model, instructions)]
-    return ["cmd", "/c", "start", TG_NAME, "/min", *claude_argv(model, instructions)]
-
-
 def launch(model: str, instructions: Path = INSTRUCTIONS, token: str | None = None, popen=subprocess.Popen) -> bool:
     env = scripts_env()
     env.pop("PETORCH_TOKEN", None)
     if token:
         env["PETORCH_TOKEN"] = token
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 7
     try:
-        popen(launch_argv(model, instructions, None), env=env, cwd=r"D:\work")
+        popen(claude_argv(model, instructions), env=env, cwd=r"D:\work",
+              creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=si)
     except OSError:
         return False
     return True
