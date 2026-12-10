@@ -34,7 +34,7 @@ def action_text(tool_name: str, tool_input: dict) -> str:
         text = tool_input.get("file_path", "")
     else:
         text = json.dumps(tool_input, ensure_ascii=False, separators=(",", ":"))
-    return str(text)[:500]
+    return str(text)
 
 
 class ApprovalQueue:

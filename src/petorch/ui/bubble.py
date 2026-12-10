@@ -40,15 +40,18 @@ class ItemView(QFrame):
     decided = Signal(str, str)
     open_session = Signal(str)
 
-    def __init__(self, item: InboxItem, clock=time.time, parent=None):
+    def __init__(self, item: InboxItem, clock=time.time, full: bool = False, parent=None):
         super().__init__(parent)
         self._item = item
         self._done = False
         lay = QHBoxLayout(self)
         lay.addWidget(dot_label(_DOT.get(item.kind, "#888888")), 0, Qt.AlignTop)
         col = QVBoxLayout()
-        self.title = plain_label(cut(item.title))
-        self.detail = plain_label(cut(item.detail))
+        shown = (lambda t: t) if full else cut
+        self.title = plain_label(shown(item.title))
+        self.detail = plain_label(shown(item.detail))
+        if self.title.text() != item.title:
+            self.title.setToolTip(item.title)
         col.addWidget(self.title)
         col.addWidget(self.detail)
         lay.addLayout(col, 1)

@@ -145,3 +145,13 @@ def test_decided_row_stays_disabled_after_hold(app):
     QTest.qWait(80); p.skip_button(0).click()
     p._item_rows[0].hold_buttons(10); QTest.qWait(40)
     assert not p.accept_button(0).isEnabled()
+
+
+def test_long_command_fully_visible(app):
+    cmd = " ".join(f"arg{i}" for i in range(60))
+    assert len(cmd) > 300
+    item = InboxItem("approval", "s1", cmd, "", 1.0, "r1")
+    p = InboxPanel(guard_ms=0); p.set_items([item])
+    assert p.row_text(0) == cmd and p._item_rows[0].title.wordWrap()
+    b = Bubble(guard_ms=0); b.show_items([item])
+    assert b.title_text() == cmd[:120] + "…" and b._view.title.toolTip() == cmd

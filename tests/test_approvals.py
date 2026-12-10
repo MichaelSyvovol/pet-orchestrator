@@ -54,7 +54,7 @@ def test_cancel_all_gives_no_decision():
 def test_action_text():
     assert action_text("Bash", {"command": "git push"}) == "git push"
     assert action_text("Edit", {"file_path": r"D:\a.py", "old_string": "x"}) == r"D:\a.py"
-    assert len(action_text("Bash", {"command": "x" * 900})) == 500
+    assert action_text("Bash", {"command": "x " * 900}) == "x " * 900
 
 
 def test_resolve_session_and_pending():

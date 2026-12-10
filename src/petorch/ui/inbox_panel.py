@@ -69,7 +69,7 @@ class InboxPanel(QWidget):
         self._item_key = key
         self._clear(self._inbox, self._item_rows)
         for item in order(items):
-            row = ItemView(item, self._clock)
+            row = ItemView(item, self._clock, full=True)
             row.decided.connect(self.decided)
             row.open_session.connect(self.open_session)
             self._inbox.layout().addWidget(row)
