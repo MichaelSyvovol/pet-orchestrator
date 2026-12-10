@@ -117,3 +117,27 @@ def test_read_agents_hides_console_window():
         seen.update(k); return CompletedProcess([], 0, "[]", "")
     read_agents(run=run)
     assert seen["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def test_poll_keeps_waiting_approval_while_request_held():
+    t = SessionTable()
+    t.apply_hook(HookEvent("PermissionRequest", "s1", "x", {}, 1.0))
+    blocked = [{"sessionId": "s1", "kind": "interactive", "pid": 1, "state": "blocked"}]
+    t.apply_agents(blocked, now=2.0, held={"s1"})
+    assert t.get("s1").status == "waiting-approval" and t.get("s1").last_event_at == 1.0
+    t.resume("s1", 3.0)
+    t.apply_agents(blocked, now=4.0)
+    assert t.get("s1").status == "busy"
+    t2 = SessionTable()
+    t2.apply_hook(HookEvent("PermissionRequest", "s1", "x", {}, 1.0))
+    t2.apply_agents(blocked, now=2.0)
+    assert t2.get("s1").status == "blocked"
+
+
+def test_unknown_agent_state_keeps_previous_status():
+    t = SessionTable()
+    t.apply_agents([{"sessionId": "a", "kind": "background", "state": "working"}], now=1)
+    t.apply_agents([{"sessionId": "a", "kind": "background", "state": "weird"}], now=2)
+    assert t.get("a").status == "busy" and t.get("a").last_event_at == 1
+    t.apply_agents([{"sessionId": "n", "kind": "background", "state": "weird"}], now=3)
+    assert t.get("n").status == "idle"

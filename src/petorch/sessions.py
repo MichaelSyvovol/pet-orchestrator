@@ -68,19 +68,22 @@ class SessionTable:
         self._hook_at: dict[str, float] = {}
         self.last_error: str | None = None
 
-    def apply_agents(self, entries: list[dict], now: float) -> None:
+    def apply_agents(self, entries: list[dict], now: float, held: set[str] | frozenset[str] = frozenset()) -> None:
         with self._lock:
             self.last_error = None
             seen: set[str] = set()
-            winner: dict[str, str] = {}  # one status per session; interactive over background
+            winner: dict[str, str] = {}
             for e in sorted(entries, key=lambda e: e.get("kind") == "interactive"):
                 sid = e["sessionId"]
                 seen.add(sid)
-                winner[sid] = _AGENT_STATE.get("blocked" if e.get("state") == "blocked" else e.get("status") or e.get("state"), "idle")
+                mapped = _AGENT_STATE.get("blocked" if e.get("state") == "blocked" else e.get("status") or e.get("state"))
+                if mapped is not None:
+                    winner[sid] = mapped
                 row = self._rows.get(sid)
                 if row is None:
-                    row = self._rows[sid] = Session(sid, "", "", e.get("kind", "unknown"), None, None, winner[sid], now)
-                    self._polled[sid] = winner[sid]
+                    status = winner.get(sid, "idle")
+                    row = self._rows[sid] = Session(sid, "", "", e.get("kind", "unknown"), None, None, status, now)
+                    self._polled[sid] = status
                 row.name, row.cwd = e.get("name", row.name), e.get("cwd", row.cwd)
                 if e.get("kind") == "interactive":
                     row.kind, row.pid = "interactive", e.get("pid")
@@ -90,7 +93,8 @@ class SessionTable:
                         row.kind = e.get("kind", "background")
             for sid, status in winner.items():
                 if self._polled.get(sid) != status:
-                    self._rows[sid].status, self._rows[sid].last_event_at = status, now
+                    if sid not in held:
+                        self._rows[sid].status, self._rows[sid].last_event_at = status, now
                     self._polled[sid] = status
             for sid in list(self._rows):
                 if sid not in seen and now - self._hook_at.get(sid, float("-inf")) > _HOOK_GRACE_S:

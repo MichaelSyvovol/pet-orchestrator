@@ -127,7 +127,7 @@ class PetApp:
     def _apply_poll(self, entries, error) -> None:
         self._polling = False
         if error is None:
-            self.table.apply_agents(entries, time.time())
+            self.table.apply_agents(entries, time.time(), {a.session_id for a in self.approvals.pending()})
         else:
             self.table.apply_error(error)
         self.refresh()
