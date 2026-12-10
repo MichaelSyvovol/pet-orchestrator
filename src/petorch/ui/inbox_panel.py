@@ -2,7 +2,7 @@ import time
 from dataclasses import replace
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget
 
 from petorch.inbox import InboxItem, order
 from petorch.sessions import Session
@@ -39,19 +39,28 @@ class InboxPanel(QWidget):
     open_session = Signal(str)
 
     def __init__(self, clock=time.time, guard_ms: int = GUARD_MS, parent=None):
-        super().__init__(parent)
+        super().__init__(parent, Qt.Tool)
         self._clock = clock
         self._guard_ms = guard_ms
         self._item_rows: list[ItemView] = []
         self._session_rows: list[SessionRow] = []
         self._item_key = self._session_key = None
         self._inbox, self._sessions = QWidget(), QWidget()
-        QVBoxLayout(self._inbox)
-        QVBoxLayout(self._sessions)
+        self.empty = plain_label("Nothing needs you right now.")
         tabs = QTabWidget()
-        tabs.addTab(self._inbox, "Inbox")
-        tabs.addTab(self._sessions, "Sessions")
+        for page, title in ((self._inbox, "Inbox"), (self._sessions, "Sessions")):
+            QVBoxLayout(page).addStretch(1)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(page)
+            tabs.addTab(scroll, title)
+        self._inbox.layout().insertWidget(0, self.empty)
         QVBoxLayout(self).addWidget(tabs)
+        self.resize(440, 480)
+
+    @staticmethod
+    def _add(container: QWidget, row: QWidget) -> None:
+        container.layout().insertWidget(container.layout().count() - 1, row)
 
     @staticmethod
     def _clear(container: QWidget, rows: list) -> None:
@@ -68,11 +77,12 @@ class InboxPanel(QWidget):
         changed = self._item_key is None or key[0] != self._item_key[0]
         self._item_key = key
         self._clear(self._inbox, self._item_rows)
+        self.empty.setVisible(not items)
         for item in order(items):
             row = ItemView(item, self._clock, full=True)
             row.decided.connect(self.decided)
             row.open_session.connect(self.open_session)
-            self._inbox.layout().addWidget(row)
+            self._add(self._inbox, row)
             self._item_rows.append(row)
             if changed:
                 row.hold_buttons(self._guard_ms)
@@ -86,7 +96,7 @@ class InboxPanel(QWidget):
         for s in sessions:
             row = SessionRow(s, self._clock)
             row.open_session.connect(self.open_session)
-            self._sessions.layout().addWidget(row)
+            self._add(self._sessions, row)
             self._session_rows.append(row)
 
     def row_text(self, i: int) -> str:

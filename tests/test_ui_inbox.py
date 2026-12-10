@@ -168,3 +168,15 @@ def test_open_button_for_non_approval_items(app):
 def test_rows_show_folder(app):
     p = InboxPanel(guard_ms=0); p.set_items([InboxItem("failed", "s1", "n", "", 1.0, folder="proj")])
     assert p._item_rows[0].folder.text() == "proj"
+
+
+def test_panel_scrolls_has_empty_state_and_is_tool_window(app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QScrollArea
+    p = InboxPanel(guard_ms=0)
+    assert p.windowFlags() & Qt.Tool and len(p.findChildren(QScrollArea)) == 2
+    assert not p.empty.isHidden() and p.empty.text()
+    p.set_items([InboxItem("failed", "s1", "n", "", 1.0)])
+    assert p.empty.isHidden() and p.item_count() == 1
+    p.set_items([])
+    assert not p.empty.isHidden() and p.item_count() == 0
