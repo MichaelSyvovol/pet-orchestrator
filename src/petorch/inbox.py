@@ -4,8 +4,8 @@ from typing import Literal
 from petorch.approvals import ApprovalQueue
 from petorch.sessions import SessionTable
 
-Kind = Literal["approval", "auto-skipped", "failed", "stale", "finished"]
-_RANK = {"approval": 0, "auto-skipped": 1, "failed": 2, "stale": 3, "finished": 4}
+Kind = Literal["approval", "blocked", "auto-skipped", "failed", "stale", "finished"]
+_RANK = {"approval": 0, "blocked": 1, "auto-skipped": 2, "failed": 3, "stale": 4, "finished": 5}
 
 
 @dataclass(frozen=True)
@@ -31,8 +31,12 @@ def build_inbox_items(table: SessionTable, approvals: ApprovalQueue, now: float,
         s = sessions.get(sid)
         return (s.name or s.cwd or sid) if s else sid
 
+    pending = approvals.pending()
+    held = {a.session_id for a in pending}
     items = [InboxItem("approval", a.session_id, a.action_text, f"{name(a.session_id)} · {a.tool_name}",
-                       a.created_at, a.request_id) for a in approvals.pending()]
+                       a.created_at, a.request_id) for a in pending]
+    items += [InboxItem("blocked", s.session_id, name(s.session_id), "Needs input in terminal", s.last_event_at)
+              for s in sessions.values() if s.status == "blocked" and s.session_id not in held]
     items += [InboxItem("auto-skipped", a.session_id, a.action_text,
                         f"{name(a.session_id)} · skipped, no answer", a.created_at, a.request_id)
               for a in approvals.auto_skipped() if a.request_id not in seen_skipped]

@@ -16,7 +16,8 @@ NOON = datetime(2026, 12, 10, 12, 0)
 @pytest.mark.parametrize("sessions,approvals,unseen,want", [
     ([S("failed"), S("busy")], 1, 1, "failed"),
     ([S("busy")], 1, 1, "waiting"),
-    ([S("blocked")], 0, 0, "waiting"),
+    ([S("blocked")], 0, 0, "idle"),
+    ([S("blocked")], 1, 0, "waiting"),
     ([S("waiting-approval")], 0, 0, "waiting"),
     ([S("busy")], 0, 1, "review"),
     ([S("busy"), S("idle")], 0, 0, "running"),

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLay
 from petorch.inbox import InboxItem, order
 
 DETAIL_MAX = 120
-_DOT = {"approval": "#e0a000", "auto-skipped": "#888888", "failed": "#d03030",
+_DOT = {"approval": "#e0a000", "blocked": "#e0a000", "auto-skipped": "#888888", "failed": "#d03030",
         "stale": "#a06020", "finished": "#30a050"}
 
 

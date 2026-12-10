@@ -12,7 +12,7 @@ def aggregate(sessions: list[Session], pending_approvals: int, unseen_finished: 
     statuses = {s.status for s in sessions}
     if "failed" in statuses:
         return "failed"
-    if pending_approvals > 0 or statuses & {"waiting-approval", "blocked"}:
+    if pending_approvals > 0 or "waiting-approval" in statuses:
         return "waiting"
     if unseen_finished > 0:
         return "review"
