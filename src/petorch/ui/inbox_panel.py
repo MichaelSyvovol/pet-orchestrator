@@ -1,0 +1,85 @@
+import time
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QTabWidget, QVBoxLayout, QWidget
+
+from petorch.inbox import InboxItem, order
+from petorch.sessions import Session
+from petorch.ui.bubble import ItemView, age_text, dot_label, plain_label
+
+_STATUS_DOT = {"busy": "#3070d0", "idle": "#888888", "blocked": "#d03030",
+               "waiting-approval": "#e0a000", "failed": "#d03030", "done": "#30a050"}
+
+
+class SessionRow(QFrame):
+    open_session = Signal(str)
+
+    def __init__(self, s: Session, clock, parent=None):
+        super().__init__(parent)
+        self._id = s.session_id
+        lay = QHBoxLayout(self)
+        lay.addWidget(dot_label(_STATUS_DOT.get(s.status, "#888888")))
+        self.name = plain_label(s.name + (" (resumed)" if s.resumed else ""))
+        lay.addWidget(self.name)
+        lay.addWidget(plain_label(s.cwd), 1)
+        lay.addWidget(plain_label(age_text(clock() - s.last_event_at)))
+
+    def click_body(self) -> None:
+        self.open_session.emit(self._id)
+
+    def mousePressEvent(self, event):
+        self.click_body()
+
+
+class InboxPanel(QWidget):
+    decided = Signal(str, str)
+    open_session = Signal(str)
+
+    def __init__(self, clock=time.time, parent=None):
+        super().__init__(parent)
+        self._clock = clock
+        self._item_rows: list[ItemView] = []
+        self._session_rows: list[SessionRow] = []
+        self._inbox, self._sessions = QWidget(), QWidget()
+        QVBoxLayout(self._inbox)
+        QVBoxLayout(self._sessions)
+        tabs = QTabWidget()
+        tabs.addTab(self._inbox, "Inbox")
+        tabs.addTab(self._sessions, "Sessions")
+        QVBoxLayout(self).addWidget(tabs)
+
+    @staticmethod
+    def _clear(container: QWidget, rows: list) -> None:
+        for r in rows:
+            container.layout().removeWidget(r)
+            r.deleteLater()
+        rows.clear()
+
+    def set_items(self, items: list[InboxItem]) -> None:
+        self._clear(self._inbox, self._item_rows)
+        for item in order(items):
+            row = ItemView(item, self._clock)
+            row.decided.connect(self.decided)
+            row.open_session.connect(self.open_session)
+            self._inbox.layout().addWidget(row)
+            self._item_rows.append(row)
+
+    def set_sessions(self, sessions: list[Session]) -> None:
+        self._clear(self._sessions, self._session_rows)
+        for s in sessions:
+            row = SessionRow(s, self._clock)
+            row.open_session.connect(self.open_session)
+            self._sessions.layout().addWidget(row)
+            self._session_rows.append(row)
+
+    def row_text(self, i: int) -> str:
+        return self._item_rows[i].title.text()
+
+    def skip_button(self, i: int) -> QPushButton:
+        return self._item_rows[i].skip
+
+    def click_item_row(self, i: int) -> None:
+        self._item_rows[i].click_body()
+
+    def click_session_row(self, i: int) -> None:
+        self._session_rows[i].click_body()
