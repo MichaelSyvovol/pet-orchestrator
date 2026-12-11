@@ -124,3 +124,22 @@ def test_on_done_and_module_total(monkeypatch):
     assert done == [1] and m.today_total_usd() == 2.5
     monkeypatch.setattr(costs, "default", m)
     assert costs.today_total_usd() == 2.5
+
+
+def test_attempt_stamped_when_it_starts():
+    clock = [1000.0]
+
+    def run(args, **kw):
+        clock[0] += 200
+        return SimpleNamespace(returncode=0, stdout=_text(), stderr="")
+    m = CostMeter(run=run, which=npx, clock=lambda: clock[0])
+    m.refresh()
+    clock[0] = 1301.0
+    assert m.refresh_async(300) is True and wait_until(lambda: not m.busy)
+
+
+def test_today_total_raises_on_error():
+    m = CostMeter(which=lambda n: None)
+    m.refresh()
+    with pytest.raises(RuntimeError, match="npx not found"):
+        m.today_total_usd()
