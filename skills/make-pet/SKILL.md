@@ -79,9 +79,9 @@ Work in a run folder outside the repository (for example `<assets>/pet-run-<id>/
 6. **Extract.** Per strip: `python skills/make-pet/scripts/extract.py decoded/<state>.png --frames <n> --out rows/<state>.png`. It keys out magenta, finds the poses by column gaps, trims, applies one shared scale per row and puts every pose on one baseline (defaults: cell 192x208, baseline 192, margin 18). Vertical offsets are kept for every row: a pose whose bottom is higher than the lowest pose of its strip stays that high above the baseline, so jumping, celebrate and failed keep their arc. For this to work, the strip must contain at least one grounded or lowest pose to measure from.
    **One scale for the whole pet:** the auto-fit scale differs per row (a wide pose shrinks it). Run `idle` first, note the scale it prints, then pass the same `--scale <value>` to every other row. If a row then fails with "does not fit", lower the value and re-run all rows with it. It fails with "found X poses, expected N" when poses touch or the count is wrong: regenerate the strip with the retry template. Run all rows with the same `--baseline` so the feet line up between rows.
 7. **Assemble.** `python skills/make-pet/scripts/assemble.py pet_request.json rows final/spritesheet-extended.png --contact qa/contact-sheet.png`, then the same for `extra_request.json` into `final/spritesheet-extra.png`. Row images in `rows/` are named `<state>.png`; use separate folders for base and extra rows if state names could clash.
-8. **Validate.** `python skills/make-pet/scripts/validate.py pet_request.json final/spritesheet-extended.png --json final/validation-extended.json` and the same for the extra atlas. Exit 0 and "valid" is required. It checks size, frame counts (through `petorch.atlas.load_atlas`), empty used cells, non-empty unused cells, and near-magenta pixels.
+8. **Validate.** `python skills/make-pet/scripts/validate.py pet_request.json final/spritesheet-extended.png --json final/validation-extended.json` and the same for the extra atlas. Exit 0 and "valid" is required. It checks size, frame counts (through `petorch.atlas.load_atlas`), empty used cells, non-empty unused cells, near-magenta pixels, opaque pixels in the outer 2 px of a used cell (edge contact), and detached pieces (opaque pixels that split into separate runs with a gap over 3 px).
 9. **QA by eye.** Open `qa/contact-sheet.png` and go through the checklist below. Retry weak rows (step 4 with the retry template) and repeat from step 6.
-10. **Package.** Copy into the repo as `pets/<id>/`: `pet_request.json`, `extra_request.json`, `spritesheet-extended.png`, `spritesheet-extra.png`, `preview.png` (the contact sheet). Run validate on the copies. Commit on a branch with a pull request; never commit the run folder, prompts or decoded strips.
+10. **Package.** Copy into the repo as `pets/<id>/`: `pet_request.json`, `extra_request.json`, `spritesheet-extended.png`, `spritesheet-extra.png`, `preview.png` (idle frame 0, cropped to its opaque bounds plus a 4 px margin). Run validate on the copies. Commit on a branch with a pull request; never commit the run folder, prompts or decoded strips.
 
 ## Generating with Codex
 
@@ -118,4 +118,20 @@ Tray menu "Pet" lets the owner pick a pet package, or set these keys in `%APPDAT
 
 ## Lessons from the robot and pineapple runs
 
-TODO(lead): fill in after the real runs (what failed, retries per row, prompt wording that worked, timing, advice for the next pet).
+Two pets were made with this pipeline: a boxy scrap robot and a plump pineapple. Both reached a valid atlas, and both needed repair after the first validate pass.
+
+What went wrong, and what to do about it:
+
+- **A passing validate is not a clean sheet.** Both first assemblies passed the original validator while still showing leaf tips from the row above, claws cut by the frame split and slivers of a neighbour's limb. The validator now flags opaque pixels in the outer 2 px of a used cell and pieces separated by more than 3 px; still look at the art.
+- **Never trust the generator's own "validated" report.** Run `validate.py` yourself, then look at a crop of every row on a dark background with the cell grid drawn over it.
+- **A contact sheet that crops each frame separately hides the damage.** Cut limbs and leaked fragments only show when the frame sits inside its full cell next to its neighbours.
+- **Scaling a cell to fit does not fix a leak.** It shrinks the fragment together with the character. Rebuild the row from the source strip instead.
+- **Ask for clear gaps between poses in every strip prompt** and keep arms inside each pose's slot. Rows that retried (a raised paw, a celebrate jump, a sleep loop) failed on boundary marks, touching poses or stray arm fragments; wider gaps and compact overhead arms fixed them.
+- **Key the matte before resizing, and resample with premultiplied alpha.** Otherwise magenta bleeds into black outlines and leaves a purple fringe. Estimate edge coverage and un-mix the edge colour instead of only deleting near-magenta pixels.
+- **Fix the identity first.** Generate one canonical sprite, approve it by eye, and attach it to every later job. Both runs that did this kept face, palette and proportions stable.
+- **One strip per row beats one big atlas** when baseline, pose count or gaze direction matters. Slicing a single generated atlas gave uneven scale and weak gaze rows; the look rows needed a regeneration. Check the four cardinal gaze poses before the 16-step rows; the in-between angles are always subtle.
+- **A mirrored row is a valid shortcut** for the paw on the other side, but check which side the viewer sees.
+- **Sleep and loops:** make the eyes closed in every sleep frame so the last frame flows into the first. A first strip that opened the lens in two frames caused a pop.
+- **No text in the art.** A brief that asks for a drawn "Zz" conflicts with the no-text rule; leave it out and let the app add an indicator.
+- **Log as you go.** Keep each filled prompt and each job's output path (`prompts/`, a jobs file) the moment you generate; a retry is only repeatable if the prompt is saved.
+- **Tool notes:** Codex's default shell launch was denied once and `cmd.exe` worked. Record decisions in `NOTES.md` so the next run can reuse them.

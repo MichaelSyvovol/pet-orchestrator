@@ -2,6 +2,23 @@
 
 A desktop pet that shows and steers local Claude Code sessions. Private.
 
+## Popups and quiet apps
+
+The pet speaks through a small speech bubble next to it, one item at a time. Approvals and over-cap cards carry `Accept` and `Skip` (guarded for 400 ms against mis-clicks) and stay 15 s; other items stay 5 s and open the session when clicked. Hovering pauses the timer. A closed or timed-out popup stays in the Inbox and the badge until it is resolved or dismissed. Errors stay until you close them.
+
+The pet does not pop while a quiet app has the foreground, so it never covers your typing. Set the list in `config.json`:
+
+- `quiet_apps`: exe names, case-insensitive. Defaults: `Code.exe`, `Code - Insiders.exe`, `WindowsTerminal.exe`, `OpenConsole.exe`, `conhost.exe`, `cmd.exe`, `powershell.exe`, `pwsh.exe`, `ConEmu.exe`, `ConEmu64.exe`, `Cmder.exe`, `wezterm-gui.exe`, `alacritty.exe`. The sprite and the badge keep updating; when you leave the quiet app, the newest item that needs you pops once.
+- `blocked_quiet_hours` (`2`): a session blocked for longer than this leaves "Needs you" and never pops; it stays in Sessions.
+
+The Inbox window (click the pet) has two views, Inbox and Sessions. Inbox groups cards into "Needs you" and "Updates"; an `✕` dismisses a card until it changes. Sessions lists every session with its status; background sessions have a two-press `Stop`.
+
+## Pets
+
+Bundled pets live in `pets/<id>/` (`robot`, the default, and `pineapple`). Each folder holds `pet_request.json`, `extra_request.json`, `spritesheet-extended.png`, `spritesheet-extra.png` and a `preview.png`. The tray menu **Pet** lists the bundled pets (Robot, Pineapple); the choice is saved to `config.json`. A pet set by path in `config.json` (`pet_meta`, `pet_sheet`, `extra_meta`, `extra_sheet`) shows as **Custom**.
+
+To make a new pet, use the `skills/make-pet` skill (Claude Code or Codex). It writes the brief, has Codex generate the sprite rows, then cuts, assembles and validates the atlases with PySide6 only, and packages them as `pets/<id>/`. Check any atlas with `.venv\Scripts\python skills\make-pet\scripts\validate.py pet_request.json spritesheet-extended.png`. `tools\render_ui.py OUTDIR` renders the popup and Inbox cases to PNGs for a visual check.
+
 ## Run
 
 ```
@@ -21,7 +38,7 @@ py -3.14 -m venv .venv
 - `final <session_id>`: print a session's last assistant message.
 - `pause`, `resume`: stop or restart dispatch and message delivery (also from the tray and the paw menu).
 
-The hotkey (default `Alt+Win+C`) opens the orchestrator chat. On first launch the pet asks for a daily cost warning; the chat stays off until one is set.
+The hotkey (default `Alt+Win+C`) opens the orchestrator chat.
 
 `hook_settings` prints one entry per hook event. Merge each event's entry into the existing `hooks` arrays in `~/.claude/settings.json`; do not replace hooks that are already there.
 
@@ -33,7 +50,7 @@ Sprite paths, port, hotkey, timings and the sleep window are in `%APPDATA%\pet-o
 
 - `orchestrator_model` (`fable`), `fallback_model` (`opus`): the chat's model and its fallback.
 - `worker_cap` (`20`): running workers before a dispatch needs your OK.
-- `daily_cost_warn_usd` (unset; asked on first launch): warn when today's estimated cost passes it.
+- `daily_cost_warn_usd` (unset): when set, one info popup per day and an Inbox update once today's estimated cost passes it.
 - `telegram_alerts` (`true`): send alerts to Telegram through the Telegram plugin's bot.
 - `telegram_inbound` (`false`): start the `orchestrator-tg` session with the pet.
 
