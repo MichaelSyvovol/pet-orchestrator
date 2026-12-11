@@ -136,6 +136,39 @@ def test_validate_accepts_good_and_reports_each_problem(tmp_path):
     assert validate.check(req, sheet)
 
 
+def write_big_atlas(tmp_path, rects):
+    """One used cell of 40x50 at (row 0, col 0); `rects` are drawn into it."""
+    request = {"atlas": {"columns": 1, "rows": 1, "cell_width": 40, "cell_height": 50, "width": 40, "height": 50},
+               "rows": [{"state": "a", "row": 0, "frames": 1}]}
+    req = tmp_path / "pet_request.json"
+    req.write_text(json.dumps(request), "utf-8")
+    img = canvas(40, 50)
+    for r in rects:
+        rect(img, *r)
+    sheet = tmp_path / "sheet.png"
+    img.save(str(sheet))
+    return req, sheet
+
+
+def test_validate_flags_edge_contact(tmp_path):
+    req, sheet = write_big_atlas(tmp_path, [(10, 10, 20, 30)])
+    assert validate.check(req, sheet) == []
+    for name, r in {"top": (10, 1, 20, 30), "bottom": (10, 10, 20, 40), "left": (1, 10, 20, 30), "right": (10, 10, 30, 30)}.items():
+        req, sheet = write_big_atlas(tmp_path, [r])
+        errors = validate.check(req, sheet)
+        assert any("edge" in e and name in e and "row 0" in e and "col 0" in e for e in errors), (name, errors)
+
+
+def test_validate_flags_detached_piece(tmp_path):
+    body = (10, 10, 20, 20)
+    req, sheet = write_big_atlas(tmp_path, [body, (14, 36, 4, 4)])  # speck 6 px below the body
+    assert any("detached" in e and "row 0" in e for e in validate.check(req, sheet))
+    req, sheet = write_big_atlas(tmp_path, [body, (36, 15, 2, 2)])  # speck to the right of the body
+    assert any("detached" in e for e in validate.check(req, sheet))
+    req, sheet = write_big_atlas(tmp_path, [body, (14, 32, 4, 4)])  # 2 px gap is tolerated (thin outlines)
+    assert validate.check(req, sheet) == []
+
+
 def run_extract(tmp_path, name, rects, *extra):
     strip = canvas(300, 100, MAGENTA)
     for r in rects:

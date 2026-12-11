@@ -1,5 +1,7 @@
 """Validate a pet atlas against its request JSON (the schema rules come from the app's own loader).
 
+Also flags opaque pixels in the outer 2 px of a used cell and pieces separated by more than 3 px.
+
 CLI: validate.py REQUEST.json SHEET.png [--json REPORT.json]   exit 0 = valid
 """
 import argparse
@@ -22,6 +24,38 @@ TOLERANCE = 60
 def _near_key(v: int) -> bool:
     return (abs(((v >> 16) & 255) - KEY[0]) <= TOLERANCE and abs(((v >> 8) & 255) - KEY[1]) <= TOLERANCE
             and abs((v & 255) - KEY[2]) <= TOLERANCE)
+
+
+EDGE = 2        # px at each cell side that must stay clear
+ALPHA_MIN = 16  # alpha above this counts as drawn
+MAX_GAP = 3     # gap inside one piece; thin outlines stay below it
+
+
+def _runs(flags: list[bool]) -> int:
+    """Count runs of True, merging runs separated by at most MAX_GAP False entries."""
+    count, gap = 0, MAX_GAP + 1
+    for f in flags:
+        if f:
+            count += gap > MAX_GAP
+            gap = 0
+        else:
+            gap += 1
+    return count
+
+
+def _cell_shape_errors(px, w: int, x0: int, y0: int, cw: int, ch: int, where: str) -> list[str]:
+    cols, rows = [False] * cw, [False] * ch
+    for y in range(ch):
+        for x, v in enumerate(px[(y0 + y) * w + x0:(y0 + y) * w + x0 + cw]):
+            if (v >> 24) > ALPHA_MIN:
+                cols[x] = rows[y] = True
+    errors = [f"edge contact: {where} touches the {side} edge" for side, hit in
+              (("top", any(rows[:EDGE])), ("bottom", any(rows[-EDGE:])),
+               ("left", any(cols[:EDGE])), ("right", any(cols[-EDGE:]))) if hit]
+    for axis, flags in (("vertically", rows), ("horizontally", cols)):
+        if _runs(flags) > 1:
+            errors.append(f"detached piece: {where} has separate pieces {axis}")
+    return errors
 
 
 def check(request_path: Path, sheet_path: Path) -> list[str]:
@@ -55,6 +89,8 @@ def check(request_path: Path, sheet_path: Path) -> list[str]:
                 errors.append(f"empty cell: state {state!r} frame {col} has no opaque pixels")
             elif any(_near_key(v) for v in cell):
                 errors.append(f"magenta left in state {state!r} frame {col}")
+            if cell:
+                errors += _cell_shape_errors(px, w, col * cw, row * ch, cw, ch, f"row {row} {state!r}, col {col}")
     return errors
 
 
