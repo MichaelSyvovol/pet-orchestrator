@@ -1,3 +1,4 @@
+import re
 import threading
 import time
 import urllib.error
@@ -5,9 +6,10 @@ import urllib.error
 import pytest
 
 from conftest import TOKEN, get, post, post_raw, start_permission_request_in_thread, wait_until
+from petorch import petctl
 from petorch.approvals import ApprovalQueue
 from petorch.broker import Broker
-from petorch.dispatch import PAUSED
+from petorch.dispatch import BLOCKED, DEVICE, PAUSED
 from petorch.history import History
 from petorch.sessions import HookEvent, SessionTable
 
@@ -267,15 +269,20 @@ def test_telegram_decide_replay_and_forgery(full_broker):
     held = start_permission_request_in_thread(b, "s1", "git push")
     wait_until(lambda: b.approvals.pending() and b.alerts.log)
     rid = b.approvals.pending()[0].request_id
-    assert any(f"Reply ok #{rid} or skip #{rid}" in t for t in b.sent_texts)
-    assert post(b, f"/api/{tg}/cancel", {"id": rid, "by": "telegram"}).json()["ok"] is False
-    assert post(b, f"/api/{tg}/decide", {"request_id": "#" + rid, "decision": "accept", "by": "telegram"}).json() == {"ok": True}
-    assert post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "skip", "by": "telegram"}).json() == {"ok": False}
+    code = b.alerts.log[rid].code
+    assert any(f"Reply ok #{rid} {code} or skip #{rid} {code}" in t for t in b.sent_texts)
+    assert post(b, f"/api/{tg}/cancel", {"id": rid, "by": "telegram", "code": code}).json()["ok"] is False
+    assert post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "accept", "by": "telegram"}).json() == {"ok": False}
+    assert post(b, f"/api/{tg}/decide", {"request_id": "#" + rid, "decision": "accept", "by": "telegram",
+                                         "code": code}).json() == {"ok": True}
+    assert post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "skip", "by": "telegram",
+                                         "code": code}).json() == {"ok": False}
     assert held().json()["hookSpecificOutput"]["decision"]["behavior"] == "allow"
     b.send_ok = False
     held2 = start_permission_request_in_thread(b, "s2", "rm x")
     wait_until(lambda: b.approvals.pending()); rid2 = b.approvals.pending()[0].request_id
-    assert post(b, f"/api/{tg}/decide", {"request_id": rid2, "decision": "accept", "by": "telegram"}).json() == {"ok": False}
+    assert post(b, f"/api/{tg}/decide", {"request_id": rid2, "decision": "accept", "by": "telegram",
+                                         "code": code}).json() == {"ok": False}
     assert post(b, f"/api/{TOKEN}/decide", {"request_id": rid2, "decision": "skip", "by": "pet"}).json() == {"ok": True}
     held2()
     assert post(b, f"/api/{TOKEN}/decide", {"request_id": "ffffff", "decision": "accept", "by": "mallory"}).json() == {"ok": False}
@@ -380,8 +387,10 @@ def test_telegram_token_cannot_resume_and_owner_cannot_claim_telegram(full_broke
     assert post(b, f"/api/{tg}/pause", {"paused": True, "by": "cli"}).json() == {"ok": True, "paused": True}
     assert post(b, f"/api/{tg}/pause", {"paused": False, "by": "telegram"}).json()["ok"] is False and b.paused
     assert post(b, f"/api/{TOKEN}/pause", {"paused": False, "by": "cli"}).json() == {"ok": True, "paused": False}
-    assert post(b, f"/api/{tg}/cancel", {"id": started["id"], "by": "cli"}).json() == {"ok": True}
-    assert post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "skip", "by": "cli"}).json() == {"ok": True}
+    assert post(b, f"/api/{tg}/cancel", {"id": started["id"], "by": "cli",
+                                         "code": b.alerts.log[started["id"]].code}).json() == {"ok": True}
+    assert post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "skip", "by": "cli",
+                                         "code": b.alerts.log[rid].code}).json() == {"ok": True}
     held()
     text = _history(tmp_path)
     assert '"decided_by": "telegram"' in text and '"by": "telegram"' in text
@@ -400,3 +409,74 @@ def test_unknown_token_refused_and_hooks_need_owner(full_broker):
     assert b.table.sessions() == [] and b.forbidden == 3
     assert post(b, "/h/nope/Stop", {"session_id": "s1", "cwd": "x"}).status == 403 and b.forbidden == 4
 
+
+
+@pytest.mark.parametrize("cwd,msg", [(r"C:\work\x", BLOCKED), ("c:/WORK", BLOCKED), (r"\\server\share\x", DEVICE)])
+def test_message_and_final_refuse_blocked_session_cwd(full_broker, cwd, msg):
+    b = full_broker
+    post(b, f"/h/{TOKEN}/Stop", {"session_id": "s1", "cwd": cwd, "transcript_path": r"C:\elsewhere\t.jsonl"})
+    for tok in (TOKEN, b.orchestrator_token, b.telegram_token):
+        assert post(b, f"/api/{tok}/message", {"session_id": "s1", "text": "hi", "by": "cli"}).json() == \
+            {"ok": False, "message": msg}
+        assert post(b, f"/api/{tok}/final", {"session_id": "s1"}).json() == {"text": None, "message": msg}
+    assert b.messages._msgs == {}
+
+
+def test_three_wrong_codes_lock_the_id_for_telegram_only(full_broker):
+    b, tg = full_broker, full_broker.telegram_token
+    held = start_permission_request_in_thread(b, "s1", "git push")
+    wait_until(lambda: b.approvals.pending() and b.alerts.log)
+    rid = b.approvals.pending()[0].request_id
+    code = b.alerts.log[rid].code
+    wrong = "000000" if code != "000000" else "111111"
+    for _ in range(3):
+        assert post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "accept", "code": wrong}).json() == {"ok": False}
+    assert post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "accept", "code": code}).json() == {"ok": False}
+    assert post(b, f"/api/{TOKEN}/decide", {"request_id": rid, "decision": "skip", "by": "pet"}).json() == {"ok": True}
+    assert held().json()["hookSpecificOutput"]["decision"]["behavior"] == "deny"
+
+
+def test_telegram_overcap_needs_the_code(full_broker, tmp_path):
+    b, tg = full_broker, full_broker.telegram_token
+    (tmp_path / "work" / "proj").mkdir(parents=True)
+    b.dispatcher.cap = lambda: 0
+    over = post(b, f"/api/{TOKEN}/dispatch", {"task": "t", "model": "haiku", "cwd": str(tmp_path / "work" / "proj"),
+                                              "reason": "r"}).json()
+    wait_until(lambda: over["id"] in b.alerts.log)
+    code = b.alerts.log[over["id"]].code
+    assert any(f"Reply ok #{over['id']} {code} or skip #{over['id']} {code}" in t for t in b.sent_texts)
+    assert post(b, f"/api/{tg}/decide", {"request_id": over["id"], "decision": "skip"}).json() == {"ok": False}
+    assert post(b, f"/api/{tg}/decide", {"request_id": over["id"], "decision": "skip", "code": code}).json() == {"ok": True}
+
+
+def test_confirmation_codes_never_leak(full_broker, tmp_path, monkeypatch, capsys, caplog):
+    from test_petctl import _setup
+    caplog.set_level("DEBUG")
+    b, tg = full_broker, full_broker.telegram_token
+    held = start_permission_request_in_thread(b, "s1", "git push")
+    wait_until(lambda: b.approvals.pending() and b.alerts.log)
+    rid = b.approvals.pending()[0].request_id
+    (tmp_path / "work" / "proj").mkdir(parents=True)
+    body = {"task": "t", "model": "haiku", "cwd": str(tmp_path / "work" / "proj"), "reason": "r"}
+    b.dispatcher.cap = lambda: 0
+    over = post(b, f"/api/{TOKEN}/dispatch", body).json()
+    b.dispatcher.cap = lambda: 20
+    started = post(b, f"/api/{TOKEN}/dispatch", body).json()
+    wait_until(lambda: over["id"] in b.alerts.log and started["id"] in b.alerts.log)
+    codes = [b.alerts.log[i].code for i in (rid, over["id"], started["id"])]
+    found = lambda c, text: re.search(rf"(?<!\d){c}(?!\d)", text) is not None
+    assert all(any(found(c, t) for t in b.sent_texts) for c in codes)
+    replies = [get(b, f"/api/{tok}/{name}").text for tok in (TOKEN, b.orchestrator_token, tg)
+               for name in ("sessions", "pending", "info")]
+    replies.append(post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "skip", "code": "x"}).text)
+    replies.append(post(b, f"/api/{tg}/cancel", {"id": started["id"], "code": codes[2]}).text)
+    replies.append(post(b, f"/api/{tg}/decide", {"request_id": over["id"], "decision": "skip", "code": codes[1]}).text)
+    _setup(tmp_path, monkeypatch, b.port)
+    monkeypatch.setenv("PETORCH_TOKEN", tg)
+    for argv in (["status"], ["pending"], ["decide", rid, "accept", "--code", "999999x"],
+                 ["decide", rid, "skip", "--by", "telegram", "--code", codes[0]]):
+        petctl.main(argv)
+    held()
+    out = "".join(replies) + capsys.readouterr().out + caplog.text + _history(tmp_path) + repr(b.alerts.log)
+    assert '"ok": true' in "".join(replies[-2:]) and '"decided_by": "telegram"' in out
+    assert not any(found(c, out) for c in codes)

@@ -9,6 +9,8 @@ from petorch.history import History
 from petorch.inbox import InboxItem
 from petorch.orchestrator import (
     INSTRUCTIONS,
+    NO_BROKER,
+    ORCH_CWD,
     ORCH_FLAGS,
     STREAM_FLAGS,
     ChatSession,
@@ -24,7 +26,7 @@ DAY = date(2026, 12, 11)
 
 
 def session(tmp_path, runner, day=DAY, **kw):
-    kw = {"fallback_model": lambda: "opus", **kw}
+    kw = {"fallback_model": lambda: "opus", "token": "orch-tok", "cwd": str(tmp_path / "orch-cwd"), **kw}
     clock = lambda: datetime.combine(day, time(9))
     s = ChatSession(tmp_path / "orch.json", History(tmp_path, clock=clock), model=lambda: "fable",
                     inbox=lambda: ["approval: git push (proj) #ab12cd"], on_text=lambda t: s.chunks.append(t),
@@ -42,7 +44,7 @@ def test_new_day_starts_fresh_session_with_handoff(tmp_path):
     r = FakeRunner([[init("new-id", "m"), delta("Hi"), result(True, "Hi", "new-id")]]); s = session(tmp_path, r)
     s.submit("hello"); wait_done(s, 1)
     argv, cwd, stdin = r.calls[0]
-    assert "--resume" not in argv and cwd == r"D:\work"
+    assert "--resume" not in argv and cwd == str(tmp_path / "orch-cwd")
     assert stdin.startswith("Handoff for 2026-12-11 (new orchestrator session for today).\nPrevious orchestrator session: old-id.")
     assert "- approval: git push (proj) #ab12cd" in stdin and "Digest:\n(no digest yet)" in stdin and stdin.endswith("\n\nhello")
     assert json.loads((tmp_path / "orch.json").read_text("utf-8")) == {"date": "2026-12-11", "session_id": "new-id", "previous": "old-id"}
@@ -101,9 +103,13 @@ def test_turn_timeout_kills(tmp_path):
 def test_instructions_file_says_the_rules():
     t = INSTRUCTIONS.read_text("utf-8")
     for phrase in ("only tool is `petctl`", "Subagent Delegation", "own initiative", "Do not retry",
-                   "language of the owner's most recent message", "ok #<id>", "petctl cancel <id> --by telegram",
-                   "[folder: <path>]"):
+                   "language of the owner's most recent message", "ok #<id> <code>", "[folder: <path>]",
+                   "petctl decide <id> accept --by telegram --code <code>",
+                   "petctl decide <id> skip --by telegram --code <code>",
+                   "petctl cancel <id> --by telegram --code <code>", "exactly as typed", "never invent",
+                   "owner-only"):
         assert phrase in t
+    assert "petctl resume" not in t
 
 
 def test_launch_failures_are_distinct_and_never_fall_back(tmp_path):
@@ -199,8 +205,9 @@ def test_token_goes_only_to_child_env(tmp_path, monkeypatch):
     r = FakeRunner([[result(True, "ok", "s1")], [result(True, "ok", "s1")]])
     s = session(tmp_path, r, token="orch-tok"); s.submit("x"); wait_done(s, 1)
     assert r.envs[0]["PETORCH_TOKEN"] == "orch-tok" and dict(__import__("os").environ) == before
-    s2 = session(tmp_path / "b", r); s2.submit("x"); wait_done(s2, 1)
-    assert "PETORCH_TOKEN" not in r.envs[1]
+    s2 = session(tmp_path / "b", r, token=None); s2.submit("x"); wait_done(s2, 1)
+    assert len(r.calls) == 1 and not s2.results[0].ok and s2.results[0].error == NO_BROKER
+    assert s2._env()["PETORCH_TOKEN"] == "" and session(tmp_path / "c", r, token="")._env()["PETORCH_TOKEN"] == ""
     assert "orch-tok" not in "".join(p.read_text("utf-8") for p in tmp_path.rglob("*") if p.is_file())
 
 
@@ -218,6 +225,16 @@ def test_handoff_and_inbox_lines():
     assert build_handoff(date(2026, 12, 11), None, [], "d") == (
         "Handoff for 2026-12-11 (new orchestrator session for today).\nPrevious orchestrator session: none.\n"
         "Open inbox:\n- nothing\nDigest:\nd")
+
+
+def test_orchestrator_cwd_is_an_own_folder_created_on_spawn(tmp_path):
+    import inspect
+    assert ORCH_CWD == r"D:\work\.pet-orchestrator"
+    assert inspect.signature(ChatSession).parameters["cwd"].default == ORCH_CWD
+    cwd = tmp_path / "new" / "orch"
+    p = popen_runner([sys.executable, "-c", "import os; print(os.getcwd())"], str(cwd), "")
+    with p.stdout:
+        assert "".join(p.stdout).strip() == str(cwd) and p.wait(timeout=10) == 0
 
 
 def test_popen_runner_round_trips_utf8_via_stdin(tmp_path):

@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 
 from petorch.history import History
-from petorch.msgqueue import PREFACE, MessageQueue, deliverable, pipe_send
+from petorch.msgqueue import PREFACES, MessageQueue, deliverable, pipe_send
 from petorch.sessions import HookEvent, Session, SessionTable
 
 sent = []
@@ -25,6 +25,7 @@ def fake(s, t, texts):
 
 
 CREDS = {"s1": (r"\\.\pipe\claude-x", "TOK")}
+OWNER = "Message from the owner via the pet:\n"
 
 
 def bg(sid, state="done", now=100.0):
@@ -45,10 +46,22 @@ def test_idle_background_gets_batched_prefaced_send(tmp_path):
     q = MessageQueue(send=fake, history=History(tmp_path), clock=lambda: 103.0)
     a, b = q.enqueue("s1", "status?", "cli"), q.enqueue("s1", "Привіт", "cli")
     assert q.pump(bg("s1"), set(), False, CREDS) == 2
-    assert sent == [(r"\\.\pipe\claude-x", "TOK", ["status?", "Привіт"])]
+    assert sent == [(r"\\.\pipe\claude-x", "TOK", [OWNER + "status?", OWNER + "Привіт"])]
     assert q.get(a).state == q.get(b).state == "sent"
     text = "".join(p.read_text("utf-8") for p in tmp_path.glob("history-*.jsonl"))
     assert "status?" not in text and "TOK" not in text and "pipe" not in text
+
+
+def test_preface_names_the_sender_role():
+    q = MessageQueue(send=fake, clock=lambda: 103.0)
+    for by in ("pet", "cli", "orchestrator", "telegram"):
+        q.enqueue("s1", "x", by)
+    q.pump(bg("s1"), set(), False, CREDS)
+    assert sent[0][2] == [OWNER + "x", OWNER + "x", "Message from the orchestrator:\nx",
+                          "Message from the owner via Telegram, relayed by the orchestrator:\nx"]
+    assert set(PREFACES) == {"pet", "cli", "orchestrator", "telegram"}
+    with pytest.raises(ValueError):
+        q.enqueue("s1", "x", "mallory")
 
 
 def test_just_became_busy_is_not_sent():
@@ -139,7 +152,7 @@ def test_pipe_send_against_local_pipe():
     first, second = got[0].decode().splitlines()[:2]
     assert json.loads(first) == {"type": "auth", "token": "TOK"}
     assert json.loads(second) == {"type": "user", "from": "pet-orchestrator",
-                                  "message": {"role": "user", "content": PREFACE + "\nhi"}}
+                                  "message": {"role": "user", "content": "hi"}}
 
 
 def test_valid_pipe_refuses_dot_names():
@@ -202,7 +215,7 @@ def test_concurrent_pump_does_not_resend_inflight():
     q._send = reentrant
     q.enqueue("s1", "x", "cli")
     q.pump(bg("s1"), set(), False, CREDS)
-    assert calls == [["x"]]
+    assert calls == [[OWNER + "x"]]
 
 
 class BadHistory:
@@ -237,8 +250,8 @@ def test_second_message_during_inflight_goes_on_later_pump():
         return True
     q._send = send
     q.enqueue("s1", "first", "cli")
-    assert q.pump(bg("s1"), set(), False, CREDS) == 1 and calls == [["first"]]
-    assert q.pump(bg("s1"), set(), False, CREDS) == 1 and calls == [["first"], ["second"]]
+    assert q.pump(bg("s1"), set(), False, CREDS) == 1 and calls == [[OWNER + "first"]]
+    assert q.pump(bg("s1"), set(), False, CREDS) == 1 and calls == [[OWNER + "first"], [OWNER + "second"]]
 
 
 def test_send_raising_is_not_delivered_and_unblocks():

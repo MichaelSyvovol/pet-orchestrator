@@ -11,12 +11,13 @@ from petorch.config import app_dirs, load_settings
 NOT_RUNNING = "pet is not running"
 LAUNCH_TIMEOUT_S = 90
 BY = ("pet", "cli", "telegram")
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def _call(base: str, path: str, body: dict | None = None):
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(f"{base}{path}", data=data, method="GET" if data is None else "POST")
-    with urllib.request.urlopen(req, timeout=5 if data is None else LAUNCH_TIMEOUT_S) as r:
+    with _OPENER.open(req, timeout=5 if data is None else LAUNCH_TIMEOUT_S) as r:
         return json.loads(r.read())
 
 
@@ -34,9 +35,11 @@ def _parser() -> argparse.ArgumentParser:
     decide.add_argument("id")
     decide.add_argument("decision", choices=("accept", "skip"))
     decide.add_argument("--by", default="cli", choices=BY)
+    decide.add_argument("--code")
     cancel = sub.add_parser("cancel")
     cancel.add_argument("id")
     cancel.add_argument("--by", default="cli", choices=BY)
+    cancel.add_argument("--code")
     dispatch = sub.add_parser("dispatch")
     for field in ("task", "model", "cwd", "reason"):
         dispatch.add_argument(f"--{field}", required=True)
@@ -58,10 +61,10 @@ def _say(ok, yes: str, no: str) -> int:
 
 def _run(a: argparse.Namespace, base: str) -> int:
     if a.cmd == "decide":
-        r = _call(base, "/decide", {"request_id": a.id, "decision": a.decision, "by": a.by})
+        r = _call(base, "/decide", {"request_id": a.id, "decision": a.decision, "by": a.by, "code": a.code})
         return _say(r.get("ok"), "decided", r.get("message") or "not decided (unknown, expired or already answered)")
     if a.cmd == "cancel":
-        r = _call(base, "/cancel", {"id": a.id, "by": a.by})
+        r = _call(base, "/cancel", {"id": a.id, "by": a.by, "code": a.code})
         return _say(r.get("ok"), "cancelled", r.get("message") or "not cancelled (unknown, too late or not alerted)")
     if a.cmd in ("pause", "resume"):
         done = "paused" if a.cmd == "pause" else "resumed"

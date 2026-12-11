@@ -83,7 +83,7 @@ def test_petctl_new_commands(full_broker, monkeypatch, tmp_path, capsys):
     assert petctl.main(["resume"]) == 0 and capsys.readouterr().out.strip() == "resumed"
     assert petctl.main(["dispatch", "--task", "x", "--model", "haiku", "--cwd", r"C:\work\x", "--reason", "r"]) == 1
     assert capsys.readouterr().out.strip() == BLOCKED
-    assert petctl.main(["cancel", "#w000000", "--by", "telegram"]) == 1
+    assert petctl.main(["cancel", "#w000000", "--by", "telegram", "--code", "000000"]) == 1
     assert petctl.main(["decide", "x", "maybe"]) == 2 and petctl.main(["bogus"]) == 2
 
 
@@ -130,10 +130,21 @@ def test_petctl_uses_role_token_from_env(full_broker, monkeypatch, tmp_path, cap
     assert petctl.main(["status"]) == 0 and petctl.main(["pending"]) == 0
     monkeypatch.setenv("PETORCH_TOKEN", tg)
     assert petctl.main(["resume", "--by", "cli"]) == 1 and full_broker.paused
-    assert petctl.main(["decide", rid, "skip", "--by", "telegram"]) == 0
+    assert petctl.main(["decide", rid, "skip", "--by", "telegram"]) == 1
+    code = full_broker.alerts.log[rid].code
+    assert petctl.main(["decide", rid, "skip", "--by", "telegram", "--code", code]) == 0
     assert held().json()["hookSpecificOutput"]["decision"]["behavior"] == "deny"
     assert petctl.main(["decide", rid, "accept", "--by", "mallory"]) == 2
     out = capsys.readouterr().out + caplog.text
     text = "".join(p.read_text("utf-8") for p in tmp_path.glob("history-*.jsonl"))
-    for secret in (orch, tg):
+    for secret in (orch, tg, code):
         assert secret not in out and secret not in text
+
+
+def test_petctl_ignores_proxy_settings(broker, monkeypatch, tmp_path, capsys):
+    _setup(tmp_path, monkeypatch, broker.port)
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:1")
+    assert petctl.main(["status"]) == 0 and "no sessions" in capsys.readouterr().out

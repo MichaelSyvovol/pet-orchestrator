@@ -16,9 +16,10 @@ from petorch.streamjson import StreamParser, TurnState, apply, fallback_worthy
 
 INSTRUCTIONS = Path(__file__).with_name("prompts") / "orchestrator.md"
 DIGEST_PLACEHOLDER = "(no digest yet)"
-ORCH_CWD = r"D:\work"
+ORCH_CWD = r"D:\work\.pet-orchestrator"
 ORCH_NAME = "orchestrator"
 TURN_TIMEOUT_S = 900
+NO_BROKER = "chat is off: the pet's broker is not running"
 STREAM_FLAGS = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
 ORCH_FLAGS = ["--permission-mode", "dontAsk", "--tools", "Bash", "--allowedTools", "Bash(petctl *)"]
 NO_RETRY_RE = re.compile(r"Workspace not trusted|requires --verbose")
@@ -38,6 +39,7 @@ def _write_stdin(stdin, text: str) -> None:
 
 
 def popen_runner(argv: list[str], cwd: str, stdin_text: str, env: dict[str, str] | None = None):
+    Path(cwd).mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding="utf-8", errors="replace",
                             creationflags=subprocess.CREATE_NO_WINDOW,
@@ -153,9 +155,7 @@ class ChatSession:
 
     def _env(self) -> dict[str, str]:
         env = scripts_env()
-        env.pop("PETORCH_TOKEN", None)
-        if self._token:
-            env["PETORCH_TOKEN"] = self._token
+        env["PETORCH_TOKEN"] = self._token or ""
         return env
 
     def _loop(self) -> None:
@@ -183,6 +183,8 @@ class ChatSession:
         return st
 
     def _turn(self, texts: str) -> TurnResult:
+        if not self._token:
+            return TurnResult(False, "", self.model(), False, NO_BROKER, None)
         today = self.clock().date()
         st = self._state()
         old_id = st["session_id"] if st else None
