@@ -137,3 +137,12 @@ def test_petctl_uses_role_token_from_env(full_broker, monkeypatch, tmp_path, cap
     text = "".join(p.read_text("utf-8") for p in tmp_path.glob("history-*.jsonl"))
     for secret in (orch, tg):
         assert secret not in out and secret not in text
+
+
+def test_petctl_ignores_proxy_settings(broker, monkeypatch, tmp_path, capsys):
+    _setup(tmp_path, monkeypatch, broker.port)
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:1")
+    assert petctl.main(["status"]) == 0 and "no sessions" in capsys.readouterr().out

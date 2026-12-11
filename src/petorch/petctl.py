@@ -11,12 +11,13 @@ from petorch.config import app_dirs, load_settings
 NOT_RUNNING = "pet is not running"
 LAUNCH_TIMEOUT_S = 90
 BY = ("pet", "cli", "telegram")
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def _call(base: str, path: str, body: dict | None = None):
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(f"{base}{path}", data=data, method="GET" if data is None else "POST")
-    with urllib.request.urlopen(req, timeout=5 if data is None else LAUNCH_TIMEOUT_S) as r:
+    with _OPENER.open(req, timeout=5 if data is None else LAUNCH_TIMEOUT_S) as r:
         return json.loads(r.read())
 
 
