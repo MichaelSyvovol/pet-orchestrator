@@ -143,17 +143,17 @@ def test_long_title_elided_with_plain_tooltip(app):
 
 def test_long_command_fully_visible_on_approval_card(app):
     cmd = " ".join(f"arg{i}" for i in range(60))
+    task = " ".join(f"task{i}" for i in range(60))
     p = InboxPanel(guard_ms=0)
-    p.set_items([InboxItem("approval", "s1", cmd, "", 1.0, "r1"), InboxItem("overcap", "", cmd, "", 2.0, "w1")])
+    p.set_items([InboxItem("approval", "s1", cmd, "", 1.0, "r1"), InboxItem("overcap", "", cmd, task, 2.0, "w1")])
     p.show()
     QApplication.processEvents()
     try:
-        for i in range(2):
-            lines = p._item_rows[i].title.text().split("\n")
-            assert len(lines) == 4 and lines[-1].endswith("…")
-            assert cmd.replace(" ", "").startswith("".join(lines).replace(" ", "").rstrip("…"))
-            assert len("".join(lines[:3])) > 2 * len(lines[3])
-            assert p._item_rows[i].title.toolTip()
+        for i, label in ((0, p._item_rows[0].title), (1, p._item_rows[1].title), (1, p._item_rows[1].secondary)):
+            want = cmd if label is p._item_rows[i].title else task
+            text = label.text()
+            assert "…" not in text and len(text.split("\n")) > 4
+            assert "".join(text.split()) == "".join(want.split()) and not label.toolTip()
     finally:
         p.hide()
 

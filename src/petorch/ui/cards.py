@@ -21,11 +21,11 @@ def age_text(seconds: float) -> str:
     return "<1m" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h"
 
 
-def elide_lines(text: str, font: QFont, width: int, max_lines: int = 1) -> str:
-    """Wrap `text` to `width` (anywhere if a word is too long), keep `max_lines`, elide the last kept line."""
+def elide_lines(text: str, font: QFont, width: int, max_lines: int | None = 1) -> str:
+    """Wrap `text` to `width` (anywhere if a word is too long), keep `max_lines` (all when None), elide the last."""
     flat, width = " ".join(text.split()), max(1, width)
     metrics = QFontMetrics(font)
-    if max_lines <= 1:
+    if max_lines is not None and max_lines <= 1:
         return metrics.elidedText(flat, Qt.ElideRight, width)
     layout = QTextLayout(flat, font)
     option = QTextOption()
@@ -33,14 +33,14 @@ def elide_lines(text: str, font: QFont, width: int, max_lines: int = 1) -> str:
     layout.setTextOption(option)
     layout.beginLayout()
     starts = []
-    while len(starts) <= max_lines:
+    while max_lines is None or len(starts) <= max_lines:
         line = layout.createLine()
         if not line.isValid():
             break
         line.setLineWidth(width)
         starts.append(line.textStart())
     layout.endLayout()
-    if len(starts) <= max_lines:
+    if max_lines is None or len(starts) <= max_lines:
         return "\n".join(flat[a:b].strip() for a, b in zip(starts, starts[1:] + [len(flat)]))
     kept = [flat[a:b].strip() for a, b in zip(starts[:max_lines - 1], starts[1:max_lines])]
     return "\n".join(kept + [metrics.elidedText(flat[starts[max_lines - 1]:], Qt.ElideRight, width)])
@@ -50,7 +50,7 @@ class Elided(QLabel):
     """Plain text elided to its width on `max_lines` lines (wrapped first); the full text goes to the tooltip when cut."""
 
     def __init__(self, text: str = "", name: str = "", px: int = theme.BODY_PX,
-                 weight: QFont.Weight = QFont.Normal, max_lines: int = 1):
+                 weight: QFont.Weight = QFont.Normal, max_lines: int | None = 1):
         super().__init__()
         self._full = text
         self._max_lines = max_lines
@@ -206,10 +206,11 @@ class ItemCard(_Card):
         self._done = False
         self.key = item_key(item)
         self.refocus: str | None = None
-        self.title = Elided(item.title, "title", weight=QFont.DemiBold, max_lines=4 if item.kind in DECIDABLE else 1)
+        whole = None if item.kind in DECIDABLE else 1  # never ask for a decision on text the owner cannot see
+        self.title = Elided(item.title, "title", weight=QFont.DemiBold, max_lines=whole)
         self.age = _small(age_text(clock() - item.created_at), "age")
         self.secondary = Elided(" · ".join(x for x in (display_path(item.folder) if item.folder else "", item.detail)
-                                           if x), "secondary", theme.SECONDARY_PX)
+                                           if x), "secondary", theme.SECONDARY_PX, max_lines=whole)
         self.accept = self.skip = self.open = self.cancel = self.check = None
         t = item.title
         if item.kind in DECIDABLE and item.request_id:

@@ -31,6 +31,7 @@ class _Line(QLabel):
     def __init__(self, px: int, weight: QFont.Weight, color: str):
         super().__init__()
         self._full, self._max_lines = "", 1
+        self.cut = False
         self.setTextFormat(Qt.PlainText)
         self.setFont(theme.font(px, weight))
         self.setStyleSheet(f"color: {color}; background: transparent;")
@@ -49,11 +50,12 @@ class _Line(QLabel):
         if self.wordWrap():
             self.setText(breakable(self._full))
             self.setToolTip("")
+            self.cut = False
             return
         shown = elide_lines(self._full, self.font(), self.width(), self._max_lines)
         self.setText(shown)
-        cut = "".join(shown.split()) != "".join(self._full.split())
-        self.setToolTip(QtGui.Qt.convertFromPlainText(self._full, Qt.WhiteSpaceNormal) if cut else "")
+        self.cut = "".join(shown.split()) != "".join(self._full.split())
+        self.setToolTip(QtGui.Qt.convertFromPlainText(self._full, Qt.WhiteSpaceNormal) if self.cut else "")
 
 
 class _CloseButton(QAbstractButton):
@@ -116,6 +118,8 @@ class SpeechBubble(QWidget):
         self._close.clicked.connect(self._fade_out)
         self._accept, self._skip = QPushButton("Accept"), QPushButton("Skip")
         self._accept.setObjectName("accept")
+        self._review = QPushButton("Review")
+        self._review.clicked.connect(self.more_clicked)
         self._cancel, self._check = QPushButton("Cancel"), QPushButton("Check status")
         self._accept.clicked.connect(lambda: self._decide("accept"))
         self._skip.clicked.connect(lambda: self._decide("skip"))
@@ -138,7 +142,7 @@ class SpeechBubble(QWidget):
         row = QHBoxLayout(self._actions)
         row.setContentsMargins(0, 10, PAD_L - PAD_R, 0)
         row.setSpacing(8)
-        for b in (self._accept, self._skip, self._cancel, self._check):
+        for b in (self._accept, self._review, self._skip, self._cancel, self._check):
             b.setFocusPolicy(Qt.NoFocus)
             b.setCursor(Qt.PointingHandCursor)
             row.addWidget(b, 1)
@@ -195,6 +199,7 @@ QPushButton#chip:hover {{ background: #4a4a4a; }}
                             (self._cancel, cancellable, "Cancel"), (self._check, checkable, "Check status")):
             b.setVisible(on)
             b.setAccessibleName(f"{verb}: {item.title}")
+        self._review.setAccessibleName(f"Review in Inbox: {item.title}")
         self._actions.setVisible(decidable or cancellable or checkable)
         self._check.setEnabled(True)
         self._more.setText(f"+{more}" if more > 0 else "")
@@ -257,6 +262,9 @@ QPushButton#chip:hover {{ background: #4a4a4a; }}
 
     def skip_button(self) -> QPushButton | None:
         return self._skip if self._skip.isVisibleTo(self) else None
+
+    def review_button(self) -> QPushButton | None:
+        return self._review if self._review.isVisibleTo(self) else None
 
     def close_button(self) -> QAbstractButton:
         return self._close
@@ -333,6 +341,7 @@ QPushButton#chip:hover {{ background: #4a4a4a; }}
         self._lay.activate()  # gives the labels their real width, so the wrapped title is measured right
         for label in (self._title, self._detail):
             label._fit()
+        self._sync_accept()
         self._lay.invalidate()
         h = self._lay.totalHeightForWidth(self.width()) if self._lay.hasHeightForWidth() \
             else self._lay.totalSizeHint().height()
@@ -348,6 +357,14 @@ QPushButton#chip:hover {{ background: #4a4a4a; }}
         self._tail_x = max(lo, min(cx - x + 0.5, w - lo))
         self._set_margins(self._tail_up)
         self.move(x, y)
+
+    def _sync_accept(self) -> None:
+        """Accept only on text shown whole; a cut command or task offers Review in the Inbox instead."""
+        item = None if self._message else self._item
+        decidable = bool(item and item.kind in DECIDABLE and item.request_id)
+        cut = decidable and (self._title.cut or (item.kind == "overcap" and self._detail.cut))
+        self._accept.setVisible(decidable and not cut)
+        self._review.setVisible(cut)
 
     def _set_margins(self, tail_up: bool) -> None:
         self._lay.setContentsMargins(SHADOW + PAD_L, SHADOW + PAD_T + (TAIL_H if tail_up else 0),

@@ -177,3 +177,23 @@ def test_popup_shows_long_command_on_three_lines_inside_area(app):
         assert b.height() > one_line and AREA.contains(b.frameGeometry())
     b.show_item(_item("failed", cmd, rid=None), 0, 5, PET, AREA)
     assert "\n" not in b.title_text()
+
+
+def test_cut_decision_offers_review_not_accept(app):
+    cmd = " ".join(f"arg{i}" for i in range(60))
+    b = _bubble(guard_ms=0)
+    more, opened = [], []
+    b.more_clicked.connect(lambda: more.append(1))
+    b.open_session.connect(opened.append)
+    for item in (_item(title=cmd), InboxItem("overcap", "", "Over cap: w (opus)", cmd, 1000.0, "w1")):
+        b.show_item(item, 0, 15, PET, AREA)
+        assert b.accept_button() is None and b.skip_button() is not None
+        review = b.review_button()
+        assert review is not None and review.accessibleName() == f"Review in Inbox: {item.title}"
+        QTest.mouseClick(review, Qt.LeftButton)
+        QTest.mouseClick(b, Qt.LeftButton, pos=b.body_rect().center())
+        assert opened == []
+    assert more == [1, 1]
+    for item in (_item(), InboxItem("overcap", "", "Over cap: w (opus)", "short task", 1000.0, "w1")):
+        b.show_item(item, 0, 15, PET, AREA)
+        assert b.accept_button() is not None and b.review_button() is None
