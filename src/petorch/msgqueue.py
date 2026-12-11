@@ -13,7 +13,9 @@ from .sessions import Session, SessionTable
 
 log = logging.getLogger(__name__)
 
-PREFACE = "Message from the owner via the orchestrator:"
+_OWNER = "Message from the owner via the pet:"
+PREFACES = {"pet": _OWNER, "cli": _OWNER, "orchestrator": "Message from the orchestrator:",
+            "telegram": "Message from the owner via Telegram, relayed by the orchestrator:"}
 SENDER = "pet-orchestrator"
 SETTLE_S = 2.0
 SENT_TIMEOUT_S = 300
@@ -30,7 +32,7 @@ def pipe_send(socket: str, token: str, texts: list[str], settle_s: float = 0.2) 
         return False
     lines = [json.dumps({"type": "auth", "token": token})]
     lines += [json.dumps({"type": "user", "from": SENDER,
-                          "message": {"role": "user", "content": PREFACE + "\n" + t}}) for t in texts]
+                          "message": {"role": "user", "content": t}}) for t in texts]
     payload = ("\n".join(lines) + "\n").encode("utf-8")
     try:
         import ctypes
@@ -96,6 +98,8 @@ class MessageQueue:
     def enqueue(self, session_id: str, text: str, by: str) -> str:
         if not text or len(text) > MAX_TEXT:
             raise ValueError("message must be 1..%d characters" % MAX_TEXT)
+        if by not in PREFACES:
+            raise ValueError("unknown sender")
         with self._lock:
             mid = "m" + secrets.token_hex(3)
             while mid in self._msgs:
@@ -150,7 +154,7 @@ class MessageQueue:
                     self._requeue(sid, msgs)
                     continue
                 try:
-                    ok = self._send(creds[0], creds[1], [m.text for m in msgs])
+                    ok = self._send(creds[0], creds[1], [PREFACES[m.by] + "\n" + m.text for m in msgs])
                 except Exception:
                     ok = False
                 with self._lock:
