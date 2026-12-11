@@ -182,6 +182,9 @@ class PetApp:
         self.history_window: HistoryWindow | None = None
         self.popup, self.queue, self.dismissals = SpeechBubble(), PopupQueue(), Dismissals()
         self._quiet_app = False
+        self._visible: list[InboxItem] = []
+        self._pending_msgs: list[tuple[list[str], bool]] = []
+        self._msg_up: tuple[list[str], bool] | None = None
         self.panel = InboxPanel()
         self.panel.setAttribute(Qt.WA_ShowWithoutActivating)
         self.panel.setWindowTitle("Pet Orchestrator")
@@ -192,7 +195,7 @@ class PetApp:
             w.cancelled.connect(self._cancel)
             w.check_status.connect(self._check_status)
         self.popup.more_clicked.connect(self.open_inbox)
-        self.popup.closed.connect(self.refresh)
+        self.popup.closed.connect(self._popup_closed)
         self.panel.dismissed.connect(self._dismiss)
         self.panel.stop_session.connect(self._stop_session)
 
@@ -314,7 +317,7 @@ class PetApp:
 
     def _relocated(self) -> None:
         if self.popup.isVisible():
-            self.popup._place(*self._anchor())  # follow the pet; show_item would restart the timeout
+            self.popup.reposition(*self._anchor())
         if self.pet._prev_state is not None:
             self._look()
 
@@ -541,12 +544,19 @@ class PetApp:
         return self.pet.frameGeometry(), self.pet.screen().availableGeometry()
 
     def _show_message(self, lines: list[str], sticky: bool = False) -> None:
-        cur = self.popup.current()
-        if cur is not None and cur.kind in DECIDABLE and not sticky:
-            return  # an unanswered approval keeps the bubble; the message is not worth hiding it
         if len(lines) == 1 and len(lines[0]) > 40 and (m := re.search(r"[:;.] ", lines[0])):
             lines = [lines[0][:m.start()], lines[0][m.end():]]
-        self.popup.show_message(lines, sticky, *self._anchor())
+        self._pending_msgs = [x for x in self._pending_msgs if x[0] != lines] + [(lines, sticky)]
+        del self._pending_msgs[:-3]
+        self._pop(self._visible)
+
+    def _requeue_msg(self) -> None:
+        """The message on screen goes back to the front of the queue (hidden by focus or replaced by an approval)."""
+        if self._msg_up is not None:
+            lines, sticky = self._msg_up
+            self._pending_msgs = [(lines, sticky)] + [x for x in self._pending_msgs if x[0] != lines]
+            del self._pending_msgs[3:]
+            self._msg_up = None
 
     def refresh(self) -> None:
         if self._down:
@@ -606,17 +616,46 @@ class PetApp:
         self.tray.set_error("; ".join(err) or None)
 
     def _pop(self, shown: list[InboxItem]) -> None:
+        if self._down:
+            return
+        self._visible = shown
         self._quiet_app = is_quiet_app(foreground_exe(), self.settings.quiet_apps)
         cur = self.popup.current()
         if self.popup.isVisible() and (self._quiet_app or (cur is not None and not self.queue.is_live(cur, shown))):
+            if self._quiet_app:
+                if cur is not None and cur.kind in DECIDABLE:
+                    self.queue.unmark(cur)  # pops again after the owner leaves the quiet app
+                self._requeue_msg()
             self.popup.hide_now()
-            cur = None
-        if self.popup.isVisible() and cur is None:
-            return  # a message is up; popup.closed refreshes and the next item follows
-        item, more = self.queue.next(shown, self._quiet_app, self.quiet, cur)
-        if item is not None:
-            self.popup.show_item(item, more, timeout_s(item), *self._anchor())
-            self.queue.mark_shown(item)
+            self._msg_up, cur = None, None
+        if self._quiet_app:
+            return
+        item, more = self.queue.next(shown, False, self.quiet, cur)
+        if item is not None and item.kind in DECIDABLE:
+            self._requeue_msg()  # a sticky message comes back after the approval closes
+            self._show_item(item, more)
+        elif self.popup.isVisible() and not (self._pending_msgs and self._replaceable(cur)):
+            return
+        elif self._pending_msgs:
+            self._msg_up = self._pending_msgs.pop(0)
+            self.popup.show_message(self._msg_up[0], self._msg_up[1], *self._anchor())
+        elif item is not None:
+            self._show_item(item, more)
+
+    def _replaceable(self, cur: InboxItem | None) -> bool:
+        """A new message may replace a plain item or a transient message, never an approval or a sticky error."""
+        if cur is not None:
+            return cur.kind not in DECIDABLE
+        return self._msg_up is not None and not self._msg_up[1]
+
+    def _show_item(self, item: InboxItem, more: int) -> None:
+        self._msg_up = None
+        self.popup.show_item(item, more, timeout_s(item), *self._anchor())
+        self.queue.mark_shown(item)
+
+    def _popup_closed(self) -> None:
+        self._msg_up = None
+        self.refresh()
 
     def _dismiss(self, item: InboxItem) -> None:
         self.dismissals.dismiss(item)
@@ -650,9 +689,13 @@ class PetApp:
             self._show_message([f"Could not load {self._pet_name(pet_id)}", "; ".join(errors)], sticky=True)
             self._refresh_pet_menu()
             return
-        for key, value in (("pet_meta", meta), ("pet_sheet", sheet), ("extra_meta", extra_meta),
-                           ("extra_sheet", extra_sheet)):
-            save_setting(self.config_path, key, None if value is None else str(value))
+        saved = [save_setting(self.config_path, key, None if value is None else str(value))
+                 for key, value in (("pet_meta", meta), ("pet_sheet", sheet), ("extra_meta", extra_meta),
+                                    ("extra_sheet", extra_sheet))]
+        if not all(saved):
+            self._show_message(["Could not save the pet choice"], sticky=True)
+            self._refresh_pet_menu()
+            return
         self.settings, self.animations = new, animations
         self.pet.sprite.set_animations(animations)
         self.pet.adjustSize()

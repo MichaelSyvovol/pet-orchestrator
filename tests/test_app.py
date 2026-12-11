@@ -2,6 +2,7 @@ import json
 import logging
 import time
 from dataclasses import replace
+from datetime import datetime
 from types import SimpleNamespace
 
 from PySide6.QtCore import QPoint, Qt
@@ -12,6 +13,7 @@ from fakes import delta, init, result
 from petorch import app as app_mod, costs, pets
 from petorch.approvals import ApprovalQueue
 from petorch.dispatch import DispatchRequest
+from petorch.digest import DigestTrigger
 from petorch.orchestrator import TurnResult
 from petorch.sessions import HookEvent, SessionTable
 
@@ -244,9 +246,75 @@ def test_focus_switch_hides_popup(pet_app, monkeypatch):
     monkeypatch.setattr(app_mod, "foreground_exe", lambda: "WindowsTerminal.exe")
     pet_app._focus_tick()
     assert not pet_app.popup.isVisible()
+
+
+def test_hidden_approval_returns_after_leaving_quiet_app(pet_app, monkeypatch):
+    _approval(pet_app)
+    monkeypatch.setattr(app_mod, "foreground_exe", lambda: "WindowsTerminal.exe")
+    pet_app._focus_tick()
+    assert not pet_app.popup.isVisible()
     monkeypatch.setattr(app_mod, "foreground_exe", lambda: "chrome.exe")
     pet_app._focus_tick()
-    assert pet_app.popup.current() is None  # already shown once, not shown again
+    assert pet_app.popup.current() is not None and pet_app.popup.current().kind == "approval"
+
+
+def _digest(pet_app, monkeypatch):
+    monkeypatch.setattr(pet_app, "_alert", lambda kind, text: None)
+    pet_app.digest = DigestTrigger(lambda: 0.0, clock=lambda: datetime(2026, 12, 10, 8, 0))
+    pet_app._digest_tick()
+
+
+def test_digest_after_leaving_quiet_app(pet_app, monkeypatch):
+    monkeypatch.setattr(app_mod, "foreground_exe", lambda: "Code.exe")
+    _digest(pet_app, monkeypatch)
+    assert not pet_app.popup.isVisible()
+    monkeypatch.setattr(app_mod, "foreground_exe", lambda: "chrome.exe")
+    pet_app._focus_tick()
+    assert pet_app.popup.isVisible() and popup_title(pet_app.popup) == "Good morning"
+
+
+def test_tg_autostart_error_survives_quiet_app(pet_app, monkeypatch):
+    monkeypatch.setattr(app_mod, "foreground_exe", lambda: "Code.exe")
+    monkeypatch.setattr(app_mod, "tg_launch", lambda model, **kw: False)
+    pet_app._launch_telegram()
+    assert not pet_app.popup.isVisible()
+    monkeypatch.setattr(app_mod, "foreground_exe", lambda: "chrome.exe")
+    pet_app._focus_tick()
+    assert "Could not start the Telegram chat" in popup_title(pet_app.popup) and pet_app.popup.remaining_ms() == -1
+
+
+def test_message_waits_for_approval_then_shows(pet_app, monkeypatch):
+    _approval(pet_app)
+    _digest(pet_app, monkeypatch)
+    assert pet_app.popup.current() is not None and pet_app.popup.current().kind == "approval"
+    [a] = pet_app.approvals.pending()
+    pet_app.approvals.decide(a.request_id, "accept", by="cli")
+    pet_app.refresh()
+    assert pet_app.popup.isVisible() and popup_title(pet_app.popup) == "Good morning"
+
+
+def test_approval_replaces_sticky_error_then_error_returns(pet_app):
+    pet_app._show_message(["Could not start voice typing."], sticky=True)
+    assert "Could not start voice" in popup_title(pet_app.popup)
+    _approval(pet_app)
+    assert pet_app.popup.current() is not None and pet_app.popup.current().kind == "approval"
+    [a] = pet_app.approvals.pending()
+    pet_app.approvals.decide(a.request_id, "accept", by="cli")
+    pet_app.refresh()
+    assert pet_app.popup.current() is None and "Could not start voice" in popup_title(pet_app.popup)
+    assert pet_app.popup.remaining_ms() == -1
+
+
+def test_failed_pet_save_is_reported_and_not_applied(pet_app, monkeypatch, tmp_path, fixtures):
+    root, before = tmp_path / "pets", pet_app.settings
+    (root / "fox").mkdir(parents=True)
+    (root / "fox" / "pet_request.json").write_text((fixtures / "pet_request.json").read_text("utf-8"), "utf-8")
+    (root / "fox" / "spritesheet-extended.png").write_bytes(b"")
+    monkeypatch.setattr(pets, "PETS_DIR", root)
+    monkeypatch.setattr(app_mod, "save_setting", lambda *a: False)
+    pet_app._choose_pet("fox")
+    assert "Could not save the pet choice" in popup_title(pet_app.popup) and pet_app.popup.remaining_ms() == -1
+    assert pet_app.settings == before
 
 
 def test_resolved_approval_closes_popup(pet_app):
@@ -297,10 +365,12 @@ def test_cost_warning_is_one_update_popup_not_tray_message(pet_app, monkeypatch)
 def test_error_messages_are_sticky(pet_app, monkeypatch):
     monkeypatch.setattr(app_mod.QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
     monkeypatch.setattr(app_mod, "tg_launch", lambda model, **kw: False)
-    pet_app.tray.tg_action.trigger()
-    assert pet_app.popup.isVisible() and pet_app.popup.remaining_ms() == -1
     pet_app._paw_choice("dictate")
     assert popup_title(pet_app.popup) == "Voice typing opened" and pet_app.popup.remaining_ms() > 0
+    pet_app.tray.tg_action.trigger()
+    assert "Could not start the Telegram chat" in popup_title(pet_app.popup) and pet_app.popup.remaining_ms() == -1
+    pet_app._paw_choice("dictate")  # a transient message waits behind a sticky error
+    assert "Could not start the Telegram chat" in popup_title(pet_app.popup)
 
 
 def test_pet_menu_lists_bundled_pets_and_saves_choice(pet_app, monkeypatch, tmp_path, fixtures):

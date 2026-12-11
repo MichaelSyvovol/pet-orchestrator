@@ -228,6 +228,10 @@ QPushButton#chip:hover {{ background: #4a4a4a; }}
         self._item, self._hover = None, False
         self.setWindowOpacity(1.0)
 
+    def reposition(self, anchor: QRect, area: QRect) -> None:
+        """Follow the pet without touching the timeout."""
+        self._place(anchor, area)
+
     def current(self) -> InboxItem | None:
         return self._item if self.isVisible() else None
 
