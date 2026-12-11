@@ -39,12 +39,14 @@ def _reset(tmp_path, roots):
 class FakeAlerts:
     def __init__(self):
         self.calls = []
+        self.codes = []
         self.alerted = True
 
     def send_async(self, kind, text, request_id=None):
         self.calls.append((kind, text, request_id))
 
-    def was_alerted(self, id, kinds, since):
+    def confirm(self, id, kinds, code, since):
+        self.codes.append((id, set(kinds), code, since))
         return self.alerted
 
 
@@ -205,11 +207,18 @@ def test_overcap_bad_decision_unknown_id_and_failed_accept(roots, tmp_path):
 
 def test_telegram_needs_alert(roots):
     d = make(cap=lambda: 0); d.alerts.alerted = False; r = d.dispatch(req(roots))
-    assert not d.decide_overcap(r.id, "accept", "telegram") and d.decide_overcap(r.id, "accept", "pet")
+    assert not d.decide_overcap(r.id, "accept", "telegram", "123456") and d.decide_overcap(r.id, "accept", "pet")
+    assert d.alerts.codes == [(r.id, {"overcap"}, "123456", now[0])]
+
+def test_telegram_code_reaches_the_alert_check(roots):
+    d = make(cap=lambda: 0); r = d.dispatch(req(roots))
+    assert d.decide_overcap(r.id, "skip", "telegram", "654321") and d.alerts.codes == [(r.id, {"overcap"}, "654321", now[0])]
+    d.cap = lambda: 20; s = d.dispatch(req(roots))
+    assert d.cancel(s.id, "telegram", "111222") and d.alerts.codes[-1] == (s.id, {"dispatch"}, "111222", now[0])
 
 def test_telegram_refused_without_alerts_object(roots):
     d = make(cap=lambda: 0); d.alerts = None; r = d.dispatch(req(roots))
-    assert not d.decide_overcap(r.id, "skip", "telegram")
+    assert not d.decide_overcap(r.id, "skip", "telegram", "123456")
 
 def test_cancel_window_and_pending_stop(roots):
     d = make(); r = d.dispatch(req(roots)); name = d.notices()[0].name
@@ -217,7 +226,7 @@ def test_cancel_window_and_pending_stop(roots):
     d.reconcile([Session("s9", name, "x", "background", None, "bg9", "busy", 1.0)]); assert d.stopped == ["bg9"]
     assert not d.cancel(r.id, "pet") and d.notices() == []
     r2 = d.dispatch(req(roots)); now[0] += 10.5; assert not d.cancel(r2.id, "pet")
-    r3 = d.dispatch(req(roots)); d.alerts.alerted = False; assert not d.cancel(r3.id, "telegram")
+    r3 = d.dispatch(req(roots)); d.alerts.alerted = False; assert not d.cancel(r3.id, "telegram", "123456")
 
 def test_cancel_after_seen_stops_at_once(roots):
     d = make(); r = d.dispatch(req(roots)); name = d.notices()[0].name

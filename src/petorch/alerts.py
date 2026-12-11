@@ -1,3 +1,4 @@
+import hmac
 import json
 import logging
 import os
@@ -8,7 +9,7 @@ import time
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from petorch.history import History
@@ -18,6 +19,7 @@ log = logging.getLogger(__name__)
 KINDS = ("approval", "dispatch", "overcap", "failure", "stale", "cost", "digest")
 QUIET_KINDS = frozenset({"approval", "overcap"})
 MAX_CHARS = 200
+MAX_CODE_FAILS = 3
 
 MASKS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", re.S), "***"),
@@ -37,11 +39,11 @@ def mask(text: str) -> str:
     return text
 
 
-def format_alert(kind: str, text: str, alert_id: str) -> str:
-    if kind in QUIET_KINDS:
-        hint = f"Reply ok #{alert_id} or skip #{alert_id}"
-    elif kind == "dispatch":
-        hint = f"Reply cancel #{alert_id} within 10 s"
+def format_alert(kind: str, text: str, alert_id: str, code: str | None = None) -> str:
+    if code and kind in QUIET_KINDS:
+        hint = f"Reply ok #{alert_id} {code} or skip #{alert_id} {code}"
+    elif code and kind == "dispatch":
+        hint = f"Reply cancel #{alert_id} {code}"
     else:
         hint = f"#{alert_id}"
     content = mask(text)
@@ -56,6 +58,7 @@ class AlertRecord:
     kind: str
     request_id: str | None
     sent_at: float
+    code: str | None = field(default=None, repr=False)
 
 
 class Alerts:
@@ -66,6 +69,7 @@ class Alerts:
         self.history = history
         self.clock = clock
         self.log: dict[str, AlertRecord] = {}
+        self._fails: dict[str, int] = {}
         self._lock = threading.Lock()
 
     def send(self, kind: str, text: str, request_id: str | None = None) -> bool:
@@ -74,13 +78,14 @@ class Alerts:
         if self.quiet() and kind not in QUIET_KINDS:
             return False
         alert_id = request_id or secrets.token_hex(2)
+        code = f"{secrets.randbelow(1_000_000):06d}" if request_id else None
         try:
-            sent = self.sender(format_alert(kind, text, alert_id)) is True
+            sent = self.sender(format_alert(kind, text, alert_id, code)) is True
         except Exception:
             sent = False
         with self._lock:
             if sent:
-                self.log[alert_id] = AlertRecord(kind, request_id, self.clock())
+                self.log[alert_id] = AlertRecord(kind, request_id, self.clock(), code)
             self.history.append("alert", alert_id=alert_id, alert_kind=kind,
                                 request_id=request_id, sent=sent)
         return sent
@@ -88,10 +93,17 @@ class Alerts:
     def send_async(self, kind: str, text: str, request_id: str | None = None) -> None:
         threading.Thread(target=self.send, args=(kind, text, request_id), daemon=True).start()
 
-    def was_alerted(self, alert_id: str, kinds: Collection[str], since: float = 0.0) -> bool:
+    def confirm(self, alert_id: str, kinds: Collection[str], code, since: float = 0.0) -> bool:
+        if not isinstance(code, str) or not code:
+            return False
         with self._lock:
             rec = self.log.get(alert_id)
-        return rec is not None and rec.kind in kinds and rec.sent_at >= since
+            if rec is None or rec.code is None or self._fails.get(alert_id, 0) >= MAX_CODE_FAILS:
+                return False
+            if not hmac.compare_digest(code.encode("utf-8"), rec.code.encode("utf-8")):
+                self._fails[alert_id] = self._fails.get(alert_id, 0) + 1
+                return False
+        return rec.kind in kinds and rec.sent_at >= since
 
 
 def state_dir(env: Mapping[str, str] = os.environ) -> Path:

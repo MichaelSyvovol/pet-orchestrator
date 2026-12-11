@@ -1,4 +1,5 @@
 import io
+import re
 import urllib.error
 import urllib.parse
 from pathlib import Path
@@ -21,10 +22,12 @@ def test_mask(text, secret):
 
 
 def test_cut_to_200_with_id_and_hint():
-    msg = format_alert("approval", "x " * 250, "ab12cd")
-    assert len(msg) == 200 and msg.endswith("\nReply ok #ab12cd or skip #ab12cd") and "…\n" in msg
+    msg = format_alert("approval", "x " * 250, "ab12cd", "042917")
+    assert len(msg) == 200 and msg.endswith("\nReply ok #ab12cd 042917 or skip #ab12cd 042917") and "…\n" in msg
     assert format_alert("failure", "short", "7f3a") == "short\n#7f3a"
-    assert format_alert("dispatch", "go", "w1").endswith("Reply cancel #w1 within 10 s")
+    assert format_alert("failure", "short", "w1", "042917") == "short\n#w1"
+    assert format_alert("dispatch", "go", "w1", "042917") == "go\nReply cancel #w1 042917"
+    assert format_alert("overcap", "go", "w1") == "go\n#w1"
 
 
 def test_mask_before_cut():
@@ -46,12 +49,41 @@ def test_alert_log_only_when_sent(tmp_path):
     assert b.send("approval", "x", "ab12cd") is False and b.log == {}
 
 
-def test_was_alerted_kind_and_since(tmp_path):
-    a = Alerts(lambda t: True, lambda: False, History(tmp_path), clock=lambda: 100.0)
+def test_confirm_needs_code_kind_and_since(tmp_path):
+    sent = []
+    a = Alerts(lambda t: sent.append(t) or True, lambda: False, History(tmp_path), clock=lambda: 100.0)
     a.send("approval", "x", "ab12cd")
-    assert a.was_alerted("ab12cd", {"approval"}) and a.was_alerted("ab12cd", {"approval"}, since=100.0)
-    assert not a.was_alerted("ab12cd", {"dispatch"}) and not a.was_alerted("ab12cd", {"approval"}, since=100.5)
-    assert not a.was_alerted("ffffff", {"approval"})
+    code = a.log["ab12cd"].code
+    assert re.fullmatch(r"\d{6}", code) and sent == [f"x\nReply ok #ab12cd {code} or skip #ab12cd {code}"]
+    assert a.confirm("ab12cd", {"approval"}, code) and a.confirm("ab12cd", {"approval"}, code, since=100.0)
+    assert not a.confirm("ab12cd", {"dispatch"}, code) and not a.confirm("ab12cd", {"approval"}, code, since=100.5)
+    assert not a.confirm("ffffff", {"approval"}, code)
+    for missing in (None, "", 42):
+        assert not a.confirm("ab12cd", {"approval"}, missing)
+    assert a.confirm("ab12cd", {"approval"}, code)
+
+
+def test_three_wrong_codes_lock_the_id(tmp_path):
+    a = Alerts(lambda t: True, lambda: False, History(tmp_path))
+    a.send("approval", "x", "ab12cd"); a.send("approval", "y", "cd34ef")
+    code = a.log["ab12cd"].code
+    wrong = "000000" if code != "000000" else "111111"
+    for _ in range(2):
+        assert not a.confirm("ab12cd", {"approval"}, wrong)
+    assert a.confirm("ab12cd", {"approval"}, code)
+    assert not a.confirm("ab12cd", {"approval"}, code + " ")
+    assert not a.confirm("ab12cd", {"approval"}, code)
+    assert a.confirm("cd34ef", {"approval"}, a.log["cd34ef"].code)
+
+
+def test_code_only_with_request_id_and_never_in_history_or_repr(tmp_path):
+    a = Alerts(lambda t: True, lambda: False, History(tmp_path))
+    a.send("failure", "x")
+    assert [r.code for r in a.log.values()] == [None]
+    a.send("dispatch", "go", "w00001")
+    code = a.log["w00001"].code
+    text = "".join(p.read_text("utf-8") for p in tmp_path.glob("history-*.jsonl"))
+    assert code not in text and code not in repr(a.log["w00001"]) and code not in repr(a.log)
 
 
 def test_unknown_kind_raises_and_history_has_no_text(tmp_path):
@@ -118,10 +150,10 @@ def test_was_alerted_not_blocked_by_slow_sender(tmp_path):
     t.start()
     assert entered.wait(2)
     out = []
-    w = threading.Thread(target=lambda: out.append(a.was_alerted("ab12cd", {"approval"})))
+    w = threading.Thread(target=lambda: out.append(a.confirm("ab12cd", {"approval"}, "123456")))
     start = time.monotonic()
     w.start(); w.join(0.5)
     took = time.monotonic() - start
     gate.set(); t.join(5)
     assert not w.is_alive() and took < 0.5 and out == [False]
-    assert a.was_alerted("ab12cd", {"approval"}, since=100.0)
+    assert a.confirm("ab12cd", {"approval"}, a.log["ab12cd"].code, since=100.0)

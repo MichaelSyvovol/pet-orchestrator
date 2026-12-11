@@ -90,14 +90,14 @@ class Broker:
             return NOT_AVAILABLE
         return {"paused": self.paused, "workers": self.dispatcher.running(), "cap": self.dispatcher.cap()}
 
-    def _decide(self, rid: str, decision, by: str) -> bool:
+    def _decide(self, rid: str, decision, by: str, code) -> bool:
         if decision not in ("accept", "skip"):
             return False
         a = next((a for a in self.approvals.pending() if a.request_id == rid), None)
         if a is None:
-            return self.dispatcher is not None and self.dispatcher.decide_overcap(rid, decision, by)
+            return self.dispatcher is not None and self.dispatcher.decide_overcap(rid, decision, by, code)
         if by == "telegram" and (self.alerts is None
-                                 or not self.alerts.was_alerted(rid, {"approval"}, since=a.created_at)):
+                                 or not self.alerts.confirm(rid, {"approval"}, code, since=a.created_at)):
             return False
         return self.approvals.decide(rid, decision, by)
 
@@ -124,10 +124,11 @@ class Broker:
             if by is None:
                 return 200, {"ok": False}
             if name == "decide":
-                return 200, {"ok": self._decide(str(body.get("request_id", "")).lstrip("#"), body.get("decision"), by)}
+                return 200, {"ok": self._decide(str(body.get("request_id", "")).lstrip("#"), body.get("decision"), by,
+                                                body.get("code"))}
             if self.dispatcher is None:
                 return 200, NOT_AVAILABLE
-            return 200, {"ok": self.dispatcher.cancel(str(body.get("id", "")).lstrip("#"), by)}
+            return 200, {"ok": self.dispatcher.cancel(str(body.get("id", "")).lstrip("#"), by, body.get("code"))}
         if name == "pause":
             paused = body.get("paused")
             if not isinstance(paused, bool):

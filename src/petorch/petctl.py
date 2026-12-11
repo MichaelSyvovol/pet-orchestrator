@@ -35,9 +35,11 @@ def _parser() -> argparse.ArgumentParser:
     decide.add_argument("id")
     decide.add_argument("decision", choices=("accept", "skip"))
     decide.add_argument("--by", default="cli", choices=BY)
+    decide.add_argument("--code")
     cancel = sub.add_parser("cancel")
     cancel.add_argument("id")
     cancel.add_argument("--by", default="cli", choices=BY)
+    cancel.add_argument("--code")
     dispatch = sub.add_parser("dispatch")
     for field in ("task", "model", "cwd", "reason"):
         dispatch.add_argument(f"--{field}", required=True)
@@ -59,10 +61,10 @@ def _say(ok, yes: str, no: str) -> int:
 
 def _run(a: argparse.Namespace, base: str) -> int:
     if a.cmd == "decide":
-        r = _call(base, "/decide", {"request_id": a.id, "decision": a.decision, "by": a.by})
+        r = _call(base, "/decide", {"request_id": a.id, "decision": a.decision, "by": a.by, "code": a.code})
         return _say(r.get("ok"), "decided", r.get("message") or "not decided (unknown, expired or already answered)")
     if a.cmd == "cancel":
-        r = _call(base, "/cancel", {"id": a.id, "by": a.by})
+        r = _call(base, "/cancel", {"id": a.id, "by": a.by, "code": a.code})
         return _say(r.get("ok"), "cancelled", r.get("message") or "not cancelled (unknown, too late or not alerted)")
     if a.cmd in ("pause", "resume"):
         done = "paused" if a.cmd == "pause" else "resumed"

@@ -209,8 +209,8 @@ class Dispatcher:
         if self.alerts is not None:
             self.alerts.send_async(kind, text, id)
 
-    def _alerted(self, id: str, kind: str, since: float) -> bool:
-        return self.alerts is not None and bool(self.alerts.was_alerted(id, {kind}, since=since))
+    def _alerted(self, id: str, kind: str, since: float, code) -> bool:
+        return self.alerts is not None and bool(self.alerts.confirm(id, {kind}, code, since=since))
 
     def _fresh(self, launch: Launch, now: float) -> bool:
         return launch.session_id is None and not launch.cancelled and now - launch.started_at <= LAUNCH_GRACE_S
@@ -306,14 +306,14 @@ class Dispatcher:
         self.history.append("dispatch", id=launch_id, status="overcap", model=req.model, cwd=str(cwd), reason=req.reason)
         return DispatchResult("overcap", OVERCAP.format(running=running, cap=cap, id=launch_id), launch_id)
 
-    def decide_overcap(self, id: str, decision: str, by: str) -> bool:
+    def decide_overcap(self, id: str, decision: str, by: str, code=None) -> bool:
         if decision not in ("accept", "skip") or by not in DECIDERS:
             return False
         with self._lock:
             card = self._overcaps.get(id)
             if card is None or card.decision is not None or self._expired(card):
                 return False
-            if by == "telegram" and not self._alerted(id, "overcap", card.created_at):
+            if by == "telegram" and not self._alerted(id, "overcap", card.created_at, code):
                 return False
             if decision == "accept" and self.paused():
                 return False
@@ -338,12 +338,12 @@ class Dispatcher:
         self.history.append("dispatch-decision", id=id, decision=decision, decided_by=by)
         return True
 
-    def cancel(self, id: str, by: str) -> bool:
+    def cancel(self, id: str, by: str, code=None) -> bool:
         with self._lock:
             launch = self._launches.get(id)
             if launch is None or launch.cancelled or self.clock() > launch.started_at + CANCEL_WINDOW_S:
                 return False
-            if by == "telegram" and not self._alerted(id, "dispatch", launch.started_at):
+            if by == "telegram" and not self._alerted(id, "dispatch", launch.started_at, code):
                 return False
             launch.cancelled = True
             bg_id = launch.bg_id

@@ -103,9 +103,13 @@ def test_turn_timeout_kills(tmp_path):
 def test_instructions_file_says_the_rules():
     t = INSTRUCTIONS.read_text("utf-8")
     for phrase in ("only tool is `petctl`", "Subagent Delegation", "own initiative", "Do not retry",
-                   "language of the owner's most recent message", "ok #<id>", "petctl cancel <id> --by telegram",
-                   "[folder: <path>]"):
+                   "language of the owner's most recent message", "ok #<id> <code>", "[folder: <path>]",
+                   "petctl decide <id> accept --by telegram --code <code>",
+                   "petctl decide <id> skip --by telegram --code <code>",
+                   "petctl cancel <id> --by telegram --code <code>", "exactly as typed", "never invent",
+                   "owner-only"):
         assert phrase in t
+    assert "petctl resume" not in t
 
 
 def test_launch_failures_are_distinct_and_never_fall_back(tmp_path):
