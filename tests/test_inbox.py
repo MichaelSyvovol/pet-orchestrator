@@ -33,13 +33,14 @@ def test_blocked_ranks_after_approvals():
     assert [i.kind for i in order(items)] == ["approval", "blocked", "auto-skipped"]
 
 
-def test_items_carry_cwd_basename():
+def test_items_carry_full_cwd():
     t, q = SessionTable(), ApprovalQueue(clock=lambda: 0.0)
     t.apply_agents([{"sessionId": "s1", "kind": "background", "state": "blocked", "cwd": "D:\\w\\proj"}], now=5.0)
     t.apply_agents([{"sessionId": "s1", "kind": "background", "state": "blocked", "cwd": "D:\\w\\proj"},
                     {"sessionId": "s2", "kind": "background", "state": "busy", "cwd": "D:/x/other/"}], now=5.0)
     q.create("s2", "Bash", {"command": "ls"})
-    assert {(i.session_id, i.folder) for i in build_inbox_items(t, q, now=6.0)} == {("s1", "proj"), ("s2", "other")}
+    got = {(i.session_id, i.folder) for i in build_inbox_items(t, q, now=6.0)}
+    assert got == {("s1", "D:\\w\\proj"), ("s2", "D:/x/other/")}
 
 
 def test_blocked_item_age_starts_when_session_got_blocked():
@@ -70,8 +71,8 @@ def test_build_extra_items():
             NS(session_id="s2", text="yo", state="not-delivered", reason="session ended", created_at=8.0)]
     cost = InboxItem("cost", "", "Cost", "", 9.0)
     got = build_extra_items(NS(notices=lambda: [launch], overcaps=lambda: [card]), NS(items=lambda: msgs), cost)
-    assert got == [InboxItem("dispatched", "", "Started fix-w1 (haiku)", "why", 5.0, "w1", "proj"),
-                   InboxItem("overcap", "", "Over cap: fix-w2 (sonnet)", "do it", 6.0, "w2", "q"),
+    assert got == [InboxItem("dispatched", "", "Started fix-w1 (haiku)", "why", 5.0, "w1", r"D:\work\proj"),
+                   InboxItem("overcap", "", "Over cap: fix-w2 (sonnet)", "do it", 6.0, "w2", r"D:\work\q"),
                    InboxItem("undelivered", "s1", "hi", "Answer in terminal", 7.0),
                    InboxItem("undelivered", "s2", "yo", "Not delivered: session ended", 8.0), cost]
 

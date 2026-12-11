@@ -1,0 +1,122 @@
+{
+  "pet_id": "pineapple",
+  "display_name": "Pip",
+  "description": "Pip is a plump, upbeat pineapple pal with a leafy crown, a cheeky smile, and a knack for making every task feel lighter.",
+  "created_at": "2026-12-11T00:00:00+00:00",
+  "sprite_version_number": 2,
+  "atlas": {
+    "columns": 8,
+    "rows": 11,
+    "cell_width": 192,
+    "cell_height": 208,
+    "width": 1536,
+    "height": 2288
+  },
+  "rows": [
+    {
+      "state": "idle",
+      "row": 0,
+      "frames": 6,
+      "purpose": "calm resting, breathing, and blinking loop"
+    },
+    {
+      "state": "running-right",
+      "row": 1,
+      "frames": 8,
+      "purpose": "rightward drag movement loop"
+    },
+    {
+      "state": "running-left",
+      "row": 2,
+      "frames": 8,
+      "purpose": "leftward drag movement loop"
+    },
+    {
+      "state": "waving",
+      "row": 3,
+      "frames": 4,
+      "purpose": "greeting or attention gesture"
+    },
+    {
+      "state": "jumping",
+      "row": 4,
+      "frames": 5,
+      "purpose": "hover or playful jump"
+    },
+    {
+      "state": "failed",
+      "row": 5,
+      "frames": 8,
+      "purpose": "blocked, failed, or cancelled reaction"
+    },
+    {
+      "state": "waiting",
+      "row": 6,
+      "frames": 6,
+      "purpose": "waiting for approval, help, or user input"
+    },
+    {
+      "state": "running",
+      "row": 7,
+      "frames": 6,
+      "purpose": "active task work or processing"
+    },
+    {
+      "state": "review",
+      "row": 8,
+      "frames": 6,
+      "purpose": "ready or completed output review"
+    },
+    {
+      "state": "look-row-9",
+      "row": 9,
+      "frames": 8,
+      "directions": [
+        "000",
+        "022.5",
+        "045",
+        "067.5",
+        "090",
+        "112.5",
+        "135",
+        "157.5"
+      ],
+      "purpose": "clockwise look directions from up through down-right"
+    },
+    {
+      "state": "look-row-10",
+      "row": 10,
+      "frames": 8,
+      "directions": [
+        "180",
+        "202.5",
+        "225",
+        "247.5",
+        "270",
+        "292.5",
+        "315",
+        "337.5"
+      ],
+      "purpose": "clockwise look directions from down through up-left"
+    }
+  ],
+  "chroma_key": {
+    "hex": "#FF00FF",
+    "rgb": [
+      255,
+      0,
+      255
+    ],
+    "name": "magenta",
+    "selection": "fallback"
+  },
+  "pet_notes": "Pip: an original plump, cheerful pineapple mascot with a golden yellow-orange diamond-patterned fruit body, spiky green crown, two simple dark eyes, rosy cheeks, a smiling mouth, and small dark-green arms and legs. Upbeat and a little cheeky. Preserve exact face, pattern, silhouette, scale and palette. Bold black hand-inked outline, flat cel shading with two tones per material, retro poster colors. No props, text, logos, watermark, weapons, effects or background.",
+  "style_preset": "retro-flat-cel-shaded",
+  "style_notes": "Bold black hand-inked outlines; two-tone flat cel shading per material; ochre, rust orange, charcoal, dusty cream, muted teal and pineapple yellow-green; no halftone, print texture, or gradients.",
+  "style_contract": "Compact full-body original pineapple mascot, readable in a 192x208 cell, stable silhouette and palette, crisp opaque edges for chroma-key extraction. Retro flat cel-shaded graphic style with bold black outlines, two tones per material and no texture.",
+  "brand_name": "Pip",
+  "brand_brief": "Pip is an original upbeat pineapple mascot designed for a desktop pet. The character has a golden diamond-patterned fruit body, green leafy crown, friendly face and small green limbs.",
+  "brand_sources": [],
+  "pet_safe_style": "Compact full-body pineapple mascot, readable in 192x208, clear silhouette, simple face, stable palette and crisp chroma-key edges.",
+  "primary_generation_skill": "$imagegen"
+}

@@ -1,0 +1,122 @@
+{
+  "pet_id": "robot",
+  "display_name": "Rivet",
+  "description": "A friendly, helpful scrap robot with one bright green lens and a red bandana, ready to lend a hand.",
+  "created_at": "2026-12-11T19:55:48.625Z",
+  "sprite_version_number": 2,
+  "atlas": {
+    "columns": 8,
+    "rows": 11,
+    "cell_width": 192,
+    "cell_height": 208,
+    "width": 1536,
+    "height": 2288
+  },
+  "rows": [
+    {
+      "state": "idle",
+      "row": 0,
+      "frames": 6,
+      "purpose": "calm resting, breathing, and blinking loop"
+    },
+    {
+      "state": "running-right",
+      "row": 1,
+      "frames": 8,
+      "purpose": "rightward drag movement loop"
+    },
+    {
+      "state": "running-left",
+      "row": 2,
+      "frames": 8,
+      "purpose": "leftward drag movement loop"
+    },
+    {
+      "state": "waving",
+      "row": 3,
+      "frames": 4,
+      "purpose": "greeting or attention gesture"
+    },
+    {
+      "state": "jumping",
+      "row": 4,
+      "frames": 5,
+      "purpose": "hover or playful jump"
+    },
+    {
+      "state": "failed",
+      "row": 5,
+      "frames": 8,
+      "purpose": "blocked, failed, or cancelled reaction"
+    },
+    {
+      "state": "waiting",
+      "row": 6,
+      "frames": 6,
+      "purpose": "waiting for approval, help, or user input"
+    },
+    {
+      "state": "running",
+      "row": 7,
+      "frames": 6,
+      "purpose": "active task work or processing"
+    },
+    {
+      "state": "review",
+      "row": 8,
+      "frames": 6,
+      "purpose": "ready or completed output review"
+    },
+    {
+      "state": "look-row-9",
+      "row": 9,
+      "frames": 8,
+      "directions": [
+        "000",
+        "022.5",
+        "045",
+        "067.5",
+        "090",
+        "112.5",
+        "135",
+        "157.5"
+      ],
+      "purpose": "clockwise look directions from up through down-right"
+    },
+    {
+      "state": "look-row-10",
+      "row": 10,
+      "frames": 8,
+      "directions": [
+        "180",
+        "202.5",
+        "225",
+        "247.5",
+        "270",
+        "292.5",
+        "315",
+        "337.5"
+      ],
+      "purpose": "clockwise look directions from down through up-left"
+    }
+  ],
+  "chroma_key": {
+    "hex": "#FF00FF",
+    "rgb": [
+      255,
+      0,
+      255
+    ],
+    "name": "magenta",
+    "selection": "fallback"
+  },
+  "pet_notes": "Rivet is an original boxy, weathered scrap robot: tan and dusty-cream riveted metal body, one large round green glass lens eye with dark rim, short antenna with a red ball tip, red bandana tied around the neck, chunky riveted arms and legs with simple claw-like hands. Friendly, helpful, a bit clunky. No props or weapons.",
+  "style_preset": "cel-shaded",
+  "style_notes": "Bold black hand-inked outlines, cel shading with two tones per material, flat poster palette: ochre, rust orange, charcoal, dusty cream, muted teal, pineapple yellow-green accents. No halftone dots, print texture, or gradients.",
+  "style_contract": "Compact full-body cel-shaded scrap robot, readable in a 192x208 cell, clear silhouette and crisp opaque edges for chroma key extraction.",
+  "brand_name": "Rivet",
+  "brand_brief": "Original desktop companion robot. Preserve the boxy riveted tan and cream metal body, single round green lens eye, red ball antenna tip and red neck bandana. Friendly and helpful with clunky charm. No text, logos, props, weapons or background.",
+  "brand_sources": [],
+  "pet_safe_style": "Pet-safe sprite: compact full-body mascot, readable in a 192x208 cell, clear silhouette, simple face, stable palette/materials, and crisp edges for chroma-key extraction.",
+  "primary_generation_skill": "$imagegen"
+}

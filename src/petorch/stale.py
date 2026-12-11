@@ -1,4 +1,5 @@
 from .inbox import InboxItem
+from .notify import display_path
 
 STATUS_QUESTION = "Status check from the owner: in one or two lines, what are you doing now and are you stuck? Then carry on."
 
@@ -16,4 +17,4 @@ class StaleAlerts:
 
 
 def stale_text(item: InboxItem, minutes: int) -> str:
-    return f"Stale: {item.title} ({item.folder}) has been busy for over {minutes} min with no events."
+    return f"Stale: {item.title} ({display_path(item.folder)}) has been busy for over {minutes} min with no events."

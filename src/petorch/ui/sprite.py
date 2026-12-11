@@ -17,12 +17,20 @@ class SpriteView(QWidget):
         self._state, self._frame, self._look = "idle", 0, None
         self._sheets: dict = {}
         self._badge, self._pm, self._tag = 0, None, None
-        cw, ch = (animations.base.cell_w, animations.base.cell_h) if animations else (CELL_W, CELL_H)
-        self.setFixedSize(round(cw * scale), round(ch * scale))
+        self._resize()
         self._refresh()
         self._timer = QTimer(self, interval=1000 // FPS)
         self._timer.timeout.connect(self._tick)
         self._timer.start()
+
+    def _resize(self) -> None:
+        cw, ch = (self._anim.base.cell_w, self._anim.base.cell_h) if self._anim else (CELL_W, CELL_H)
+        self.setFixedSize(round(cw * self._scale), round(ch * self._scale))
+
+    def set_animations(self, animations: AnimationSet | None) -> None:
+        self._anim, self._sheets, self._look = animations, {}, None
+        self._resize()
+        self._refresh()
 
     def set_state(self, state: str) -> None:
         if state != self._state:

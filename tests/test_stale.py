@@ -16,3 +16,8 @@ def test_stale_alert_once_per_episode():
 
 def test_stale_text():
     assert stale_text(I("s1", 1.0), 15) == "Stale: alpha (alpha) has been busy for over 15 min with no events."
+
+
+def test_stale_text_shows_path_under_work_root():
+    item = InboxItem("stale", "s1", "alpha", "d", 1.0, folder=r"D:\work\apps\alpha")
+    assert "(apps\\alpha)" in stale_text(item, 15)

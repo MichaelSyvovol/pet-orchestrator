@@ -1,8 +1,13 @@
 import json
+import logging
+import os
 import subprocess
 import threading
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Callable, Literal
+
+log = logging.getLogger(__name__)
 
 Status = Literal["busy", "idle", "blocked", "waiting-approval", "failed", "done"]
 
@@ -60,14 +65,27 @@ def read_agents(run: Callable = subprocess.run) -> list[dict]:
     return parse_agents_json(r.stdout)
 
 
+def _read_since(path: Path | None) -> dict[str, float]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path else {}
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+
+
 class SessionTable:
-    def __init__(self) -> None:
+    def __init__(self, blocked_store: Path | None = None) -> None:
+        """`blocked_store`: JSON file that keeps when each blocked session was first seen blocked, across restarts."""
         self._lock = threading.Lock()
         self._rows: dict[str, Session] = {}
         self._polled: dict[str, str] = {}
         self._hook_at: dict[str, float] = {}
         self.hidden: set[str] = set()
         self.last_error: str | None = None
+        self._store = blocked_store
+        self._blocked_since = _read_since(blocked_store)
 
     def apply_agents(self, entries: list[dict], now: float, held: set[str] | frozenset[str] = frozenset()) -> None:
         with self._lock:
@@ -104,6 +122,24 @@ class SessionTable:
                     del self._rows[sid]
                     self._polled.pop(sid, None)
                     self._hook_at.pop(sid, None)
+            if self._store is not None:
+                self._keep_blocked_since(now)
+
+    def _keep_blocked_since(self, now: float) -> None:
+        """A blocked row keeps the time it was first seen blocked, so a restart does not make it fresh again."""
+        since = {sid: self._blocked_since.get(sid, now) for sid, r in self._rows.items() if r.status == "blocked"}
+        for sid, at in since.items():
+            self._rows[sid].last_event_at = at
+        if since == self._blocked_since:
+            return
+        self._blocked_since = since
+        tmp = self._store.with_name(self._store.name + ".tmp")
+        try:
+            self._store.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(since), encoding="utf-8")
+            os.replace(tmp, self._store)
+        except OSError as e:
+            log.warning("could not save blocked times: %s", type(e).__name__)
 
     def apply_error(self, message: str) -> None:
         with self._lock:

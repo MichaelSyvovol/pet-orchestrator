@@ -10,7 +10,7 @@ from PySide6.QtCore import QPoint
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from conftest import post, wait_until
+from conftest import popup_title, post, wait_until
 from petorch import app as app_mod
 from petorch.costs import CostMeter
 from petorch.digest import DigestTrigger
@@ -18,7 +18,11 @@ from petorch.orchestrator import DIGEST_PLACEHOLDER
 from petorch.reactions import Transient
 from petorch.sessions import HookEvent
 from petorch.stale import STATUS_QUESTION
-from petorch.voice import HINT
+
+
+def msg(pet_app):
+    p = pet_app.popup
+    return "\n".join(t for t in (popup_title(p), p.detail_text()) if t)
 
 
 def pump(pred):
@@ -55,14 +59,15 @@ def test_paw_raises_and_opens_menu(pet_app):
 
 def test_drop_outside_work_refused(pet_app, tmp_path):
     pet_app._dropped(tmp_path)
-    assert pet_app.notice.isVisible() and r"refused: the folder must be inside D:\work" in pet_app.notice.text()
+    assert pet_app.popup.isVisible() and r"refused: the folder must be inside D:\work" in msg(pet_app)
+    assert pet_app.popup.remaining_ms() == -1
 
 
 def test_autostart_toggle(pet_app, monkeypatch):
     assert not pet_app.tray.autostart_action.isChecked()
     monkeypatch.setattr(app_mod.autostart, "enable", lambda: (_ for _ in ()).throw(OSError("no powershell")))
     pet_app.tray.autostart_action.setChecked(True)
-    assert pump(lambda: not pet_app.tray.autostart_action.isChecked() and "no powershell" in pet_app.notice.text())
+    assert pump(lambda: not pet_app.tray.autostart_action.isChecked() and "no powershell" in msg(pet_app))
     assert pet_app.tray.autostart_action.isEnabled()
 
 
@@ -78,9 +83,9 @@ def test_autostart_runs_off_ui_thread_and_hides_argv(pet_app, monkeypatch):
     pet_app.tray.autostart_action.setChecked(True)
     assert pet_app.tray.autostart_action.isChecked() and not pet_app.tray.autostart_action.isEnabled()
     gate.set()
-    assert pump(lambda: not pet_app.tray.autostart_action.isChecked() and pet_app.notice.isVisible())
+    assert pump(lambda: not pet_app.tray.autostart_action.isChecked() and pet_app.popup.isVisible())
     assert threads[0] is not threading.main_thread()
-    assert "TimeoutExpired" in pet_app.notice.text() and "SECRETBLOB" not in pet_app.notice.text()
+    assert "TimeoutExpired" in msg(pet_app) and "SECRETBLOB" not in msg(pet_app)
     monkeypatch.setattr(app_mod.autostart, "enable", lambda: None)
     pet_app.tray.autostart_action.setChecked(True)
     assert pump(lambda: pet_app.tray.autostart_action.isEnabled())
@@ -116,10 +121,10 @@ def test_digest_waits_for_cold_cost_refresh(calm_app, monkeypatch):
     pet_app.digest = DigestTrigger(lambda: 0.0, clock=lambda: datetime(2026, 12, 10, 8, 0))
     pet_app._digest_tick()
     QApplication.processEvents()
-    assert meter.busy and not pet_app.notice.isVisible() and sent == []
+    assert meter.busy and not pet_app.popup.isVisible() and sent == []
     gate.set()
-    assert pump(lambda: pet_app.notice.isVisible())
-    assert "Yesterday: $0.00 (estimate)" in pet_app.notice.text() and len(sent) == 1
+    assert pump(lambda: pet_app.popup.isVisible())
+    assert "Yesterday: $0.00 (estimate)" in msg(pet_app) and len(sent) == 1
 
 
 def test_digest_survives_history_error(calm_app, monkeypatch):
@@ -128,7 +133,7 @@ def test_digest_survives_history_error(calm_app, monkeypatch):
     monkeypatch.setattr(pet_app.history, "append", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
     pet_app.digest = DigestTrigger(lambda: 0.0, clock=lambda: datetime(2026, 12, 10, 8, 0))
     pet_app._digest_tick()
-    assert pet_app.notice.isVisible() and sent == ["digest"]
+    assert pet_app.popup.isVisible() and sent == ["digest"]
 
 
 def test_look_cleared_by_celebrate_and_drag(calm_app):
@@ -184,13 +189,13 @@ def test_celebrate_never_hides_approval(calm_app):
     assert pet_app.pet.sprite.state == "waiting"
 
 
-def test_quiet_bubble_shows_only_approvals(pet_app):
+def test_quiet_popup_shows_only_approvals(pet_app):
     pet_app.table.apply_hook(HookEvent("StopFailure", "s1", "x", {}, time.time()))
     pet_app.set_quiet(True)
-    assert not pet_app.bubble.isVisible() and pet_app.pet.sprite._badge == 1
+    assert not pet_app.popup.isVisible() and pet_app.pet.sprite._badge == 1
     pet_app.approvals.create("s2", "Bash", {"command": "ls"})
     pet_app.refresh()
-    assert pet_app.bubble.isVisible() and pet_app.bubble.has_buttons()
+    assert pet_app.popup.isVisible() and pet_app.popup.accept_button() is not None
 
 
 def test_stale_alerted_once(pet_app, monkeypatch):
@@ -210,10 +215,10 @@ def test_digest_tick(calm_app, monkeypatch, quiet):
     pet_app.digest = DigestTrigger(lambda: 0.0, clock=lambda: datetime(2026, 12, 10, 8, 0))
     pet_app._digest_tick()
     assert any(r["kind"] == "digest" for r in pet_app.history.read(date.today())) and sent == ["digest"]
-    assert pet_app.notice.isVisible() is (not quiet)
+    assert pet_app.popup.isVisible() is (not quiet)
     assert (pet_app.pet.sprite.state == "waving") is (not quiet)
     if not quiet:
-        assert pet_app.notice.text().startswith("Good morning\nFinished:")
+        assert msg(pet_app).startswith("Good morning\nFinished:")
 
 
 def test_eyes_look_at_waiting_window(calm_app, monkeypatch):
@@ -247,7 +252,7 @@ def test_digest_notice_stays_on_screen(calm_app, monkeypatch):
     pet_app.pet.move(avail.right() - pet_app.pet.width() // 2, avail.bottom() - pet_app.pet.height() // 2)
     pet_app.digest = DigestTrigger(lambda: 0.0, clock=lambda: datetime(2026, 12, 10, 8, 0))
     pet_app._digest_tick()
-    assert pet_app.notice.isVisible() and avail.contains(pet_app.notice.frameGeometry())
+    assert pet_app.popup.isVisible() and avail.contains(pet_app.popup.frameGeometry())
 
 
 def test_check_status_queues_once(pet_app, monkeypatch):
@@ -260,11 +265,11 @@ def test_check_status_queues_once(pet_app, monkeypatch):
     pet_app.refresh()
     pet_app.panel.check_status.emit("s2")
     pet_app.panel.check_status.emit("s1"); pet_app.panel.check_status.emit("s1")
-    assert calls == [("s1", STATUS_QUESTION, "pet")] and "queued" in pet_app.notice.text()
-    pet_app.bubble.check_status.emit("s1")
+    assert calls == [("s1", STATUS_QUESTION, "pet")] and "queued" in msg(pet_app)
+    pet_app.popup.check_status.emit("s1")
     pet_app.table.apply_hook(HookEvent("UserPromptSubmit", "s1", r"D:\work\alpha", {}, 2.0))
     pet_app.refresh()
-    pet_app.bubble.check_status.emit("s1"); pet_app.panel.check_status.emit("gone")
+    pet_app.popup.check_status.emit("s1"); pet_app.panel.check_status.emit("gone")
     assert calls == [("s1", STATUS_QUESTION, "pet")] * 2
 
 
@@ -281,7 +286,7 @@ def test_paw_chat_dictate_pause(pet_app, monkeypatch):
     monkeypatch.setattr(pet_app.chat_panel, "open", lambda draft="", cwd=None: opened.append((draft, cwd)))
     monkeypatch.setattr(app_mod.voice, "dictate", lambda panel, **kw: dictated.append(panel))
     pet_app._paw_choice("chat"); pet_app._paw_choice("dictate"); pet_app._paw_choice("pause")
-    assert opened == [("", None)] and dictated == [pet_app.chat_panel] and pet_app.notice.text() == HINT
+    assert opened == [("", None)] and dictated == [pet_app.chat_panel] and popup_title(pet_app.popup) == "Voice typing opened"
     assert pet_app.broker.paused is True
     pet_app._paw("right")
     assert {a.text(): a.isChecked() for a in pet_app.paw_menu.actions()}["Pause"] is True
@@ -293,17 +298,17 @@ def test_dictate_reports_failed_send(pet_app, monkeypatch, ok):
     sent = []
     monkeypatch.setattr(app_mod, "dictate_send", lambda: sent.append(1) or ok)
     pet_app._paw_choice("dictate")
-    assert pet_app.notice.text() == HINT and pet_app.chat_panel.isVisible() and sent == []
+    assert popup_title(pet_app.popup) == "Voice typing opened" and pet_app.chat_panel.isVisible() and sent == []
     assert pump(lambda: sent == [1])
     QTest.qWait(50)
-    assert pet_app.notice.text() == (HINT if ok else "Could not start voice typing.")
+    assert popup_title(pet_app.popup) == ("Voice typing opened" if ok else "Could not start voice typing.")
 
 
 def test_pause_without_broker(pet_app):
     broker, pet_app.broker = pet_app.broker, None
     try:
         pet_app._paw_choice("pause")
-        assert pet_app.notice.text() == "Broker is not running; Pause is unavailable."
+        assert msg(pet_app) == "Broker is not running\nPause is unavailable."
         pet_app._paw("right")
         assert {a.text(): a.isChecked() for a in pet_app.paw_menu.actions()}["Pause"] is False
         pet_app.paw_menu.close()
@@ -362,7 +367,7 @@ def test_digest_falls_back_when_costs_never_finish(calm_app, monkeypatch):
     try:
         pet_app._digest_tick()
         assert meter.busy and sent == []
-        assert pump(lambda: pet_app.notice.isVisible())
+        assert pump(lambda: pet_app.popup.isVisible())
         assert sent == ["digest"] and meter.busy
     finally:
         gate.set()
@@ -387,54 +392,39 @@ def test_digest_feeds_chat_handoff_and_quiet_inbox(calm_app, monkeypatch, quiet)
     text = pet_app.chat.digest_provider()
     assert text.startswith("Good morning\nFinished:")
     digests = [i for i in pet_app.current_items() if i.kind == "digest"]
-    assert len(digests) == (1 if quiet else 0)
-    if quiet:
-        assert digests[0].title == "Good morning" and digests[0].detail == text.split("\n", 1)[1]
-        pet_app._digest_day = date(2000, 1, 1); pet_app.refresh()
-        assert not any(i.kind == "digest" for i in pet_app.current_items())
+    assert len(digests) == 1 and digests[0].title == "Good morning" and digests[0].detail == text.split("\n", 1)[1]
+    assert pet_app.panel.row_text(pet_app.panel.item_count() - 1) == "Good morning"
+    if not quiet:  # shown once as the morning message, never popped again as an item
+        assert popup_title(pet_app.popup) == "Good morning"
+        pet_app.popup.hide_now(); pet_app._popup_closed()
+        assert not pet_app.popup.isVisible()
+    pet_app._digest_day = date(2000, 1, 1); pet_app.refresh()
+    assert not any(i.kind == "digest" for i in pet_app.current_items())
 
 
-def test_telegram_needs_cost_threshold(pet_app, monkeypatch):
+def test_telegram_autostart_does_not_wait_for_cost(pet_app):
     pet_app.settings = replace(pet_app.settings, daily_cost_warn_usd=None, telegram_inbound=True)
     pet_app._launch_telegram()
-    assert pet_app.tg_launched == [] and app_mod.NEED_COST in pet_app.notice.text()
+    assert len(pet_app.tg_launched) == 1
     pet_app._tg_auto = True
     pet_app._apply_poll([], None)
-    assert pet_app.tg_launched == [] and pet_app._tg_auto
-    pet_app.settings = replace(pet_app.settings, daily_cost_warn_usd=5.0)
-    pet_app._apply_poll([], None)
-    assert len(pet_app.tg_launched) == 1
+    assert len(pet_app.tg_launched) == 2 and not pet_app._tg_auto
 
 
-def test_telegram_tray_asks_cost_first(pet_app, monkeypatch):
+def test_telegram_tray_never_asks_cost(pet_app, monkeypatch):
     pet_app.settings = replace(pet_app.settings, daily_cost_warn_usd=None)
-    monkeypatch.setattr(app_mod, "ask_threshold", lambda parent=None: None)
     monkeypatch.setattr(app_mod.QMessageBox, "question", lambda *a, **k: app_mod.QMessageBox.Yes)
     pet_app.tray.tg_action.trigger()
-    assert pet_app.tg_launched == [] and app_mod.NEED_COST in pet_app.notice.text()
+    assert len(pet_app.tg_launched) == 1
 
 
 def test_shutdown_stops_poll_and_hides_windows(pet_app):
     pet_app.refresh()
     pet_app.shutdown()
     assert not pet_app.timer.isActive()
-    assert not any(w.isVisible() for w in (pet_app.pet, pet_app.bubble, pet_app.panel))
+    assert not any(w.isVisible() for w in (pet_app.pet, pet_app.popup, pet_app.panel))
     pet_app._apply_poll([{"sessionId": "late", "kind": "background", "id": "b9"}], None)
     assert pet_app.table.get("late") is None
-
-
-def test_ask_cost_not_reentrant(pet_app, monkeypatch):
-    pet_app.settings = replace(pet_app.settings, daily_cost_warn_usd=None)
-    calls = []
-
-    def ask(parent=None):
-        calls.append(1)
-        pet_app.ask_cost()
-        return 5.0
-
-    monkeypatch.setattr(app_mod, "ask_threshold", ask)
-    pet_app.ask_cost()
-    assert calls == [1] and pet_app.settings.daily_cost_warn_usd == 5.0
 
 
 def test_history_pruned_once_a_day_on_digest_tick(pet_app, monkeypatch):
@@ -466,3 +456,17 @@ def test_cost_check_unavailable_shown_once_a_day(pet_app, monkeypatch):
     pet_app.refresh(); assert check() == [item]
     pet_app._cost_day = date(2000, 1, 1)
     assert [i.title for i in check()] == ["Cost check unavailable"]
+
+
+def test_panel_stop_session_stops_and_says_so(pet_app, monkeypatch):
+    stopped = []
+    monkeypatch.setattr(pet_app, "_stop_async", stopped.append)
+    pet_app.table.apply_agents([{"sessionId": "s1", "kind": "background", "id": "b1", "name": "alpha",
+                                 "status": "busy"}], time.time())
+    pet_app.panel.stop_session.emit("b1")
+    assert stopped == ["b1"] and popup_title(pet_app.popup) == "Stopping alpha…" and pet_app.popup.remaining_ms() > 0
+
+
+def test_more_chip_opens_inbox(pet_app):
+    pet_app.popup.more_clicked.emit()
+    assert pet_app.panel.isVisible()

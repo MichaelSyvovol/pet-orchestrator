@@ -7,10 +7,15 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from petorch import pets
 from petorch.reactions import DEFAULT_TEST_PATTERNS
 
 log = logging.getLogger(__name__)
 APP_NAME = "pet-orchestrator"
+_DEFAULT_PET = pets.paths(pets.DEFAULT_PET)
+DEFAULT_QUIET_APPS = ("Code.exe", "Code - Insiders.exe", "WindowsTerminal.exe", "OpenConsole.exe", "conhost.exe",
+                      "cmd.exe", "powershell.exe", "pwsh.exe", "ConEmu.exe", "ConEmu64.exe", "Cmder.exe",
+                      "wezterm-gui.exe", "alacritty.exe")
 
 
 class SettingsError(Exception):
@@ -29,10 +34,10 @@ def app_dirs(env: Mapping[str, str] = os.environ) -> AppDirs:
 
 @dataclass(frozen=True)
 class Settings:
-    pet_meta: Path = Path(r"D:\work\assets\pet-run-kumamon\pet_request.json")
-    pet_sheet: Path = Path(r"D:\work\assets\pet-run-kumamon\final\spritesheet-extended.png")
-    extra_meta: Path | None = None
-    extra_sheet: Path | None = None
+    pet_meta: Path = _DEFAULT_PET[0]
+    pet_sheet: Path = _DEFAULT_PET[1]
+    extra_meta: Path | None = _DEFAULT_PET[2]
+    extra_sheet: Path | None = _DEFAULT_PET[3]
     scale: float = 0.5
     hotkey: str = "Alt+Win+C"
     port: int = 47823
@@ -51,6 +56,9 @@ class Settings:
     telegram_alerts: bool = True
     telegram_inbound: bool = False
     test_patterns: tuple[str, ...] = DEFAULT_TEST_PATTERNS
+    quiet_apps: tuple[str, ...] = DEFAULT_QUIET_APPS
+    blocked_quiet_hours: float = 2.0
+    pet: str | None = None
 
 
 def _num(v):
@@ -93,7 +101,8 @@ def _patterns(v):
     return isinstance(v, list) and 1 <= len(v) <= 50 and all(isinstance(p, str) and _compiles(p) for p in v)
 
 
-_PATH_FIELDS = {"pet_meta", "pet_sheet", "extra_meta", "extra_sheet"}
+PET_PATHS = ("pet_meta", "pet_sheet", "extra_meta", "extra_sheet")
+_PATH_FIELDS = set(PET_PATHS)
 _CHECKS = {
     "pet_meta": lambda v: isinstance(v, str),
     "pet_sheet": lambda v: isinstance(v, str),
@@ -117,10 +126,14 @@ _CHECKS = {
     "telegram_alerts": _bool,
     "telegram_inbound": _bool,
     "test_patterns": _patterns,
+    "quiet_apps": lambda v: isinstance(v, list) and all(isinstance(a, str) for a in v),
+    "blocked_quiet_hours": lambda v: _num(v) and v >= 0,
+    "pet": lambda v: v is None or isinstance(v, str),
 }
 
 
-def load_settings(path: Path, errors: list[str] | None = None) -> Settings:
+def load_settings(path: Path, errors: list[str] | None = None, use_pet: bool = True) -> Settings:
+    """`use_pet=False` keeps the config's own pet paths even when `pet` names a bundled pet."""
     def bad(message: str) -> None:
         log.error("bad settings %s: %s", path, SettingsError(message))
         if errors is not None:
@@ -145,11 +158,15 @@ def load_settings(path: Path, errors: list[str] | None = None) -> Settings:
             continue
         if k in _PATH_FIELDS and v is not None:
             v = Path(v)
-        elif k in ("window_pos", "test_patterns") and v is not None:
+        elif k in ("window_pos", "test_patterns", "quiet_apps") and v is not None:
             v = tuple(v)
         elif k == "approval_timeout_s":
             v = min(max(v, 30), 3000)
         kw[k] = v
+    if use_pet and kw.get("pet") in pets.bundled():
+        kw.update(zip(PET_PATHS, pets.paths(kw["pet"])))
+    elif raw.keys() & {"pet_meta", "pet_sheet"} and not raw.keys() & {"extra_meta", "extra_sheet"}:
+        kw["extra_meta"] = kw["extra_sheet"] = None  # an old custom pet must not get the robot's extra rows
     return Settings(**kw)
 
 

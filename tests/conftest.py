@@ -14,6 +14,11 @@ _ROWS = [("idle", 6), ("running-right", 8), ("running-left", 8), ("waving", 4), 
          ("look-row-10", 8)]
 
 
+def popup_title(popup) -> str:
+    """Full title, before eliding to the label width."""
+    return popup.title_label()._full
+
+
 @pytest.fixture
 def fixtures() -> Path:
     return Path(__file__).parent / "fixtures"
@@ -131,7 +136,8 @@ def pet_app(app, tmp_path, monkeypatch):
     cfg = tmp_path / "roaming" / "pet-orchestrator"
     cfg.mkdir(parents=True)
     (cfg / "config.json").write_text(json.dumps({"port": 0, "pet_meta": str(tmp_path / "none.json"),
-                                                  "pet_sheet": str(tmp_path / "none.png"), "scale": 99}), "utf-8")
+                                                  "pet_sheet": str(tmp_path / "none.png"), "scale": 99,
+                                                  "daily_cost_warn_usd": 7.5}), "utf-8")
     hotkeys = []
     monkeypatch.setattr(app_mod, "register_hotkey", lambda spec, cb: hotkeys.append(cb) or True)
     monkeypatch.setattr(app_mod, "read_agents", lambda: [])
@@ -144,14 +150,15 @@ def pet_app(app, tmp_path, monkeypatch):
     monkeypatch.setattr(app_mod, "git_toplevel", lambda p: None)
     monkeypatch.setattr(app_mod, "chat_runner", runner)
     monkeypatch.setattr(app_mod, "tg_launch", lambda model, **kw: tg_launched.append((model, kw)) or True)
-    monkeypatch.setattr(app_mod, "ask_threshold", lambda parent=None: 7.5)
+    monkeypatch.setattr(app_mod, "foreground_exe", lambda: "chrome.exe")
+    monkeypatch.setattr(app_mod, "idle_seconds", lambda: 0.0)
     a = app_mod.PetApp(app)
     a.dispatcher.root = tmp_path / "work"
     a.launched, a.runner, a.tg_launched, a.sent_texts, a.hotkeys = launched, runner, tg_launched, sent_texts, hotkeys
     yield a
     a.timer.stop()
     a.shutdown()
-    for w in (a.pet, a.bubble, a.panel):
+    for w in (a.pet, a.popup, a.panel):
         w.hide()
 
 

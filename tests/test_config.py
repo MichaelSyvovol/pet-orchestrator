@@ -2,6 +2,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+from petorch import pets
 from petorch.config import Settings, app_dirs, hook_token, load_settings, save_setting, save_settings
 from petorch.reactions import DEFAULT_TEST_PATTERNS
 
@@ -120,6 +121,58 @@ def test_save_setting_keeps_other_keys(tmp_path):
     raw = json.loads(p.read_text("utf-8")); assert raw == {"future": 1, "scale": 0.75, "daily_cost_warn_usd": 7.5}
     assert load_settings(p).daily_cost_warn_usd == 7.5
     p.write_text("{bad", "utf-8"); assert not save_setting(p, "worker_cap", 5) and p.read_text("utf-8") == "{bad"
+
+
+def test_quiet_apps_default_and_override(tmp_path):
+    p = tmp_path / "c.json"
+    d = load_settings(p)
+    assert "Code.exe" in d.quiet_apps and "alacritty.exe" in d.quiet_apps and len(d.quiet_apps) == 13
+    p.write_text(json.dumps({"quiet_apps": ["a.exe"]}), "utf-8")
+    assert load_settings(p).quiet_apps == ("a.exe",)
+    p.write_text(json.dumps({"quiet_apps": "a.exe"}), "utf-8"); errors = []
+    assert load_settings(p, errors).quiet_apps == d.quiet_apps and errors
+
+
+def test_blocked_quiet_hours_validated(tmp_path):
+    p = tmp_path / "c.json"
+    assert Settings().blocked_quiet_hours == 2.0
+    p.write_text(json.dumps({"blocked_quiet_hours": 0.5}), "utf-8")
+    assert load_settings(p).blocked_quiet_hours == 0.5
+    for bad in (-1, "2"):
+        p.write_text(json.dumps({"blocked_quiet_hours": bad}), "utf-8"); errors = []
+        assert load_settings(p, errors).blocked_quiet_hours == 2.0 and errors
+
+
+def test_default_pet_paths_point_into_repo_pets():
+    s = Settings()
+    assert s.pet_meta == pets.PETS_DIR / "robot" / "pet_request.json"
+    assert s.pet_sheet == pets.PETS_DIR / "robot" / "spritesheet-extended.png"
+
+
+def test_old_custom_pet_config_does_not_inherit_robot_extras(tmp_path):
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"pet_meta": r"D:\mine\pet.json", "pet_sheet": r"D:\mine\sheet.png"}), "utf-8")
+    s = load_settings(p)
+    assert s.pet_meta == Path(r"D:\mine\pet.json") and s.extra_meta is None and s.extra_sheet is None
+    assert s.pet is None
+    p.write_text(json.dumps({"pet_meta": r"D:\mine\pet.json", "pet_sheet": r"D:\mine\sheet.png",
+                             "extra_meta": r"D:\mine\x.json"}), "utf-8")
+    assert load_settings(p).extra_meta == Path(r"D:\mine\x.json")
+    assert load_settings(tmp_path / "none.json").extra_meta == pets.paths("robot")[2]
+
+
+def test_bundled_pet_key_overrides_path_keys(tmp_path):
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"pet": "pineapple", "pet_meta": r"D:\mine\pet.json", "pet_sheet": r"D:\mine\s.png",
+                             "extra_meta": None}), "utf-8")
+    s = load_settings(p)
+    assert s.pet == "pineapple" and (s.pet_meta, s.pet_sheet, s.extra_meta, s.extra_sheet) == pets.paths("pineapple")
+    assert load_settings(p, use_pet=False).pet_meta == Path(r"D:\mine\pet.json")
+    for bad in (1, ["robot"]):
+        p.write_text(json.dumps({"pet": bad}), "utf-8"); errors = []
+        assert load_settings(p, errors).pet is None and errors
+    p.write_text(json.dumps({"pet": "gone"}), "utf-8")
+    assert load_settings(p).pet_meta == Settings().pet_meta
 
 
 def test_test_patterns_setting(tmp_path):
