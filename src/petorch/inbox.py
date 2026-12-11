@@ -1,5 +1,4 @@
 from dataclasses import dataclass, replace
-from pathlib import PureWindowsPath
 from typing import Literal
 
 from petorch.approvals import ApprovalQueue
@@ -53,16 +52,16 @@ def build_inbox_items(table: SessionTable, approvals: ApprovalQueue, now: float,
               for s in table.stale(now, stale_minutes)]
     items += [InboxItem("finished", s.session_id, name(s.session_id), "finished", s.last_event_at)
               for s in sessions.values() if s.session_id in finished and s.status == "idle"]
-    return [replace(i, folder=PureWindowsPath(sessions[i.session_id].cwd).name if i.session_id in sessions else "")
+    return [replace(i, folder=sessions[i.session_id].cwd if i.session_id in sessions else "")
             for i in items]
 
 
 def build_extra_items(dispatcher, messages, cost: InboxItem | None) -> list[InboxItem]:
     from petorch.dispatch import worker_name
     items = [InboxItem("dispatched", l.session_id or "", f"Started {l.name} ({l.model})", l.task or l.reason,
-                       l.started_at, l.id, PureWindowsPath(l.cwd).name) for l in dispatcher.notices()]
+                       l.started_at, l.id, l.cwd) for l in dispatcher.notices()]
     items += [InboxItem("overcap", "", f"Over cap: {worker_name(o.request.name, o.id)} ({o.request.model})",
-                        o.request.task, o.created_at, o.id, PureWindowsPath(o.cwd).name) for o in dispatcher.overcaps()]
+                        o.request.task, o.created_at, o.id, o.cwd) for o in dispatcher.overcaps()]
     items += [InboxItem("undelivered", m.session_id, m.text,
                         "Answer in terminal" if m.state == "terminal" else f"Not delivered: {m.reason}", m.created_at)
               for m in messages.items()]
