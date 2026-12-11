@@ -1,6 +1,7 @@
 import re
 import time
 
+from PySide6 import QtGui
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -10,7 +11,7 @@ DETAIL_MAX = 120
 GUARD_MS = 400
 _DOT = {"approval": "#e0a000", "overcap": "#e0a000", "dispatched": "#3070d0", "blocked": "#e0a000",
         "undelivered": "#a06020", "auto-skipped": "#888888", "failed": "#d03030", "cost": "#d03030",
-        "stale": "#a06020", "finished": "#30a050"}
+        "stale": "#a06020", "finished": "#30a050", "digest": "#3070d0"}
 DECIDABLE = ("approval", "overcap")
 
 
@@ -65,7 +66,7 @@ class ItemView(QFrame):
         self.title = plain_label(breakable(shown(item.title)))
         self.detail = plain_label(breakable(shown(item.detail)))
         if shown(item.title) != item.title:
-            self.title.setToolTip(item.title)
+            self.title.setToolTip(QtGui.Qt.convertFromPlainText(item.title))
         self.folder = plain_label(breakable(item.folder))
         self.folder.setVisible(bool(item.folder))
         col.addWidget(self.title)
@@ -88,7 +89,7 @@ class ItemView(QFrame):
             self.open = QPushButton("Open")
             self.open.clicked.connect(self.click_body)
             buttons.addWidget(self.open)
-            if item.kind == "stale":
+            if item.kind == "stale" and item.background:
                 self.check = QPushButton("Check status")
                 self.check.clicked.connect(self._check)
                 buttons.addWidget(self.check)

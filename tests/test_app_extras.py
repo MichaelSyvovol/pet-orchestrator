@@ -2,6 +2,7 @@ import logging
 import subprocess
 import threading
 import time
+from dataclasses import replace
 from datetime import date, datetime
 
 import pytest
@@ -13,6 +14,7 @@ from conftest import post, wait_until
 from petorch import app as app_mod
 from petorch.costs import CostMeter
 from petorch.digest import DigestTrigger
+from petorch.orchestrator import DIGEST_PLACEHOLDER
 from petorch.reactions import Transient
 from petorch.sessions import HookEvent
 from petorch.stale import STATUS_QUESTION
@@ -252,7 +254,11 @@ def test_check_status_queues_once(pet_app, monkeypatch):
     calls = []
     monkeypatch.setattr(pet_app.messages, "enqueue", lambda sid, text, by: calls.append((sid, text, by)) or "m1")
     pet_app.table.apply_hook(HookEvent("UserPromptSubmit", "s1", r"D:\work\alpha", {}, 1.0))
+    pet_app.table.apply_hook(HookEvent("UserPromptSubmit", "s2", r"D:\work\beta", {}, 1.0))
+    pet_app.table.apply_agents([{"sessionId": "s1", "kind": "background", "id": "b1"},
+                                {"sessionId": "s2", "kind": "interactive", "pid": 7}], 1.0)
     pet_app.refresh()
+    pet_app.panel.check_status.emit("s2")
     pet_app.panel.check_status.emit("s1"); pet_app.panel.check_status.emit("s1")
     assert calls == [("s1", STATUS_QUESTION, "pet")] and "queued" in pet_app.notice.text()
     pet_app.bubble.check_status.emit("s1")
@@ -368,3 +374,95 @@ def test_shutdown_releases_cost_callback(pet_app):
     assert app_mod.costs.default.on_done is None
     pet_app.celebrate()
     assert not pet_app.confetti.isVisible() and pet_app.transient.current() != "celebrate"
+
+
+@pytest.mark.parametrize("quiet", [False, True])
+def test_digest_feeds_chat_handoff_and_quiet_inbox(calm_app, monkeypatch, quiet):
+    pet_app = calm_app
+    monkeypatch.setattr(pet_app, "_alert", lambda kind, text: None)
+    assert pet_app.chat.digest_provider() == DIGEST_PLACEHOLDER
+    pet_app.set_quiet(quiet)
+    pet_app.digest = DigestTrigger(lambda: 0.0, clock=lambda: datetime(2026, 12, 10, 8, 0))
+    pet_app._digest_tick()
+    text = pet_app.chat.digest_provider()
+    assert text.startswith("Good morning\nFinished:")
+    digests = [i for i in pet_app.current_items() if i.kind == "digest"]
+    assert len(digests) == (1 if quiet else 0)
+    if quiet:
+        assert digests[0].title == "Good morning" and digests[0].detail == text.split("\n", 1)[1]
+        pet_app._digest_day = date(2000, 1, 1); pet_app.refresh()
+        assert not any(i.kind == "digest" for i in pet_app.current_items())
+
+
+def test_telegram_needs_cost_threshold(pet_app, monkeypatch):
+    pet_app.settings = replace(pet_app.settings, daily_cost_warn_usd=None, telegram_inbound=True)
+    pet_app._launch_telegram()
+    assert pet_app.tg_launched == [] and app_mod.NEED_COST in pet_app.notice.text()
+    pet_app._tg_auto = True
+    pet_app._apply_poll([], None)
+    assert pet_app.tg_launched == [] and pet_app._tg_auto
+    pet_app.settings = replace(pet_app.settings, daily_cost_warn_usd=5.0)
+    pet_app._apply_poll([], None)
+    assert len(pet_app.tg_launched) == 1
+
+
+def test_telegram_tray_asks_cost_first(pet_app, monkeypatch):
+    pet_app.settings = replace(pet_app.settings, daily_cost_warn_usd=None)
+    monkeypatch.setattr(app_mod, "ask_threshold", lambda parent=None: None)
+    monkeypatch.setattr(app_mod.QMessageBox, "question", lambda *a, **k: app_mod.QMessageBox.Yes)
+    pet_app.tray.tg_action.trigger()
+    assert pet_app.tg_launched == [] and app_mod.NEED_COST in pet_app.notice.text()
+
+
+def test_shutdown_stops_poll_and_hides_windows(pet_app):
+    pet_app.refresh()
+    pet_app.shutdown()
+    assert not pet_app.timer.isActive()
+    assert not any(w.isVisible() for w in (pet_app.pet, pet_app.bubble, pet_app.panel))
+    pet_app._apply_poll([{"sessionId": "late", "kind": "background", "id": "b9"}], None)
+    assert pet_app.table.get("late") is None
+
+
+def test_ask_cost_not_reentrant(pet_app, monkeypatch):
+    pet_app.settings = replace(pet_app.settings, daily_cost_warn_usd=None)
+    calls = []
+
+    def ask(parent=None):
+        calls.append(1)
+        pet_app.ask_cost()
+        return 5.0
+
+    monkeypatch.setattr(app_mod, "ask_threshold", ask)
+    pet_app.ask_cost()
+    assert calls == [1] and pet_app.settings.daily_cost_warn_usd == 5.0
+
+
+def test_history_pruned_once_a_day_on_digest_tick(pet_app, monkeypatch):
+    pruned = []
+    monkeypatch.setattr(pet_app.history, "prune", lambda: pruned.append(1) or 0)
+    pet_app.digest = DigestTrigger(lambda: 99_999.0)
+    pet_app._digest_tick()
+    assert not wait_until(lambda: pruned, timeout=0.2)
+    pet_app._pruned_on = date(2000, 1, 1)
+    pet_app._digest_tick(); pet_app._digest_tick()
+    assert wait_until(lambda: pruned) and not wait_until(lambda: len(pruned) > 1, timeout=0.2)
+
+
+def test_cost_check_unavailable_shown_once_a_day(pet_app, monkeypatch):
+    def fail():
+        raise RuntimeError("npx not found: install Node.js to see costs")
+
+    monkeypatch.setattr(app_mod.costs, "today_total_usd", fail)
+    pet_app.settings = replace(pet_app.settings, daily_cost_warn_usd=5.0)
+
+    def check():
+        pet_app.check_cost()
+        assert wait_until(lambda: not pet_app._cost_checking)
+        QApplication.processEvents()
+        return [i for i in pet_app.current_items() if i.kind == "cost"]
+
+    [item] = check()
+    assert item.title == "Cost check unavailable" and item.detail == "npx not found: install Node.js to see costs"
+    pet_app.refresh(); assert check() == [item]
+    pet_app._cost_day = date(2000, 1, 1)
+    assert [i.title for i in check()] == ["Cost check unavailable"]

@@ -33,7 +33,7 @@ def test_token_mismatch_shown_in_tray(pet_app):
 
 
 def test_poll_apply_passes_held_sessions():
-    fake = SimpleNamespace(table=SessionTable(), approvals=ApprovalQueue(), _polling=True, _tg_auto=False,
+    fake = SimpleNamespace(table=SessionTable(), approvals=ApprovalQueue(), _polling=True, _tg_auto=False, _down=False,
                            refresh=lambda: None)
     fake.table.apply_hook(HookEvent("PermissionRequest", "s1", "x", {}, 1.0))
     fake.approvals.create("s1", "Bash", {"command": "ls"})
@@ -136,7 +136,7 @@ def test_telegram_needs_confirmation_and_gets_telegram_token(pet_app, monkeypatc
 
 def test_telegram_inbound_starts_without_asking_after_first_poll(pet_app, monkeypatch):
     monkeypatch.setattr(app_mod.QMessageBox, "question", lambda *a, **k: 1 / 0)
-    pet_app.settings = replace(pet_app.settings, telegram_inbound=True)
+    pet_app.settings = replace(pet_app.settings, telegram_inbound=True, daily_cost_warn_usd=5.0)
     pet_app._tg_auto = True
     pet_app._apply_poll([{"sessionId": "t1", "kind": "background", "id": "b1", "name": "orchestrator-tg",
                           "status": "idle"}], None)

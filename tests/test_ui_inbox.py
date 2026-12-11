@@ -155,13 +155,14 @@ def test_decided_row_stays_disabled_after_hold(app):
 
 
 def test_long_command_fully_visible(app):
+    from PySide6.QtGui import Qt
     cmd = " ".join(f"arg{i}" for i in range(60))
     assert len(cmd) > 300
     item = InboxItem("approval", "s1", cmd, "", 1.0, "r1")
     p = InboxPanel(guard_ms=0); p.set_items([item])
     assert p.row_text(0) == cmd and p._item_rows[0].title.wordWrap()
     b = Bubble(guard_ms=0); b.show_items([item])
-    assert b.title_text() == cmd[:120] + "…" and b._view.title.toolTip() == cmd
+    assert b.title_text() == cmd[:120] + "…" and b._view.title.toolTip() == Qt.convertFromPlainText(cmd)
 
 
 def test_open_button_for_non_approval_items(app):
@@ -245,7 +246,7 @@ def test_cancel_is_held_and_one_shot(app):
 
 def test_stale_item_check_status(app):
     got = []
-    v = ItemView(InboxItem("stale", "s1", "alpha", "busy for over 15 min", 1.0))
+    v = ItemView(InboxItem("stale", "s1", "alpha", "busy for over 15 min", 1.0, background=True))
     v.check_status.connect(got.append)
     v.check.click()
     assert got == ["s1"] and not v.check.isEnabled()
@@ -254,10 +255,23 @@ def test_stale_item_check_status(app):
 
 def test_bubble_and_panel_forward_check_status(app):
     from PySide6.QtCore import Qt
-    stale = InboxItem("stale", "s1", "alpha", "busy for over 15 min", 1.0)
+    stale = InboxItem("stale", "s1", "alpha", "busy for over 15 min", 1.0, background=True)
     b, p, got = Bubble(guard_ms=0), InboxPanel(guard_ms=0), []
     b.check_status.connect(got.append); p.check_status.connect(got.append)
     b.show_items([stale]); b._view.check.click()
     p.set_items([stale]); p._item_rows[0].check.click()
     assert got == ["s1", "s1"] and b._view.open is not None and b._view.check.focusPolicy() == Qt.NoFocus
     assert b._view.check.text() == "Check status"
+
+
+def test_long_title_tooltip_is_plain_text(app):
+    from PySide6.QtGui import QTextDocument
+    title = "<b>git push</b> <i>--force</i> " + "x" * 130
+    v = ItemView(InboxItem("approval", "s", title, "", 1.0, "r1"))
+    doc = QTextDocument(); doc.setHtml(v.title.toolTip())
+    assert doc.toPlainText() == title
+
+
+def test_check_status_only_for_background_stale(app):
+    assert ItemView(InboxItem("stale", "s1", "alpha", "busy", 1.0)).check is None
+    assert ItemView(InboxItem("stale", "s1", "alpha", "busy", 1.0, background=True)).check is not None

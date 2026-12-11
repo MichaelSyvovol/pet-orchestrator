@@ -6,9 +6,9 @@ from petorch.approvals import ApprovalQueue
 from petorch.sessions import SessionTable
 
 Kind = Literal["approval", "overcap", "dispatched", "blocked", "undelivered", "auto-skipped", "failed", "cost",
-               "stale", "finished"]
+               "stale", "finished", "digest"]
 _RANK = {"approval": 0, "overcap": 0, "dispatched": 1, "blocked": 1, "undelivered": 2, "auto-skipped": 2,
-         "failed": 3, "cost": 3, "stale": 4, "finished": 5}
+         "failed": 3, "cost": 3, "stale": 4, "finished": 5, "digest": 6}
 _OLDEST_FIRST = ("approval", "overcap")
 
 
@@ -21,6 +21,7 @@ class InboxItem:
     created_at: float
     request_id: str | None = None
     folder: str = ""
+    background: bool = False
 
 
 def order(items: list[InboxItem]) -> list[InboxItem]:
@@ -48,7 +49,8 @@ def build_inbox_items(table: SessionTable, approvals: ApprovalQueue, now: float,
     items += [InboxItem("failed", s.session_id, name(s.session_id), s.last_line or "failed", s.last_event_at)
               for s in sessions.values() if s.status == "failed"]
     items += [InboxItem("stale", s.session_id, name(s.session_id), f"busy for over {stale_minutes} min",
-                        s.last_event_at) for s in table.stale(now, stale_minutes)]
+                        s.last_event_at, background=s.kind == "background")
+              for s in table.stale(now, stale_minutes)]
     items += [InboxItem("finished", s.session_id, name(s.session_id), "finished", s.last_event_at)
               for s in sessions.values() if s.session_id in finished and s.status == "idle"]
     return [replace(i, folder=PureWindowsPath(sessions[i.session_id].cwd).name if i.session_id in sessions else "")

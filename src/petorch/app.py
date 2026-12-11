@@ -26,7 +26,7 @@ from petorch.history import History
 from petorch.hotkey import register_hotkey
 from petorch.inbox import InboxItem, build_extra_items
 from petorch.msgqueue import MessageQueue
-from petorch.orchestrator import ChatSession, TurnResult, inbox_lines, popen_runner
+from petorch.orchestrator import DIGEST_PLACEHOLDER, ChatSession, TurnResult, inbox_lines, popen_runner
 from petorch.reactions import (CELEBRATE_S, PAW_S, WAVE_S, CelebrateDetector, Transient, needs_confetti,
                                pick_state)
 from petorch.sessions import AgentsError, HookEvent, SessionTable, read_agents
@@ -61,6 +61,7 @@ DIGEST_FALLBACK_MS = NPX_TIMEOUT_S * 1000
 STATUS_QUEUED = "Status question queued; it is sent when the session can take it."
 NO_PAUSE = "Broker is not running; Pause is unavailable."
 NO_VOICE = "Could not start voice typing."
+COST_UNAVAILABLE = "Cost check unavailable"
 chat_runner = popen_runner
 tg_launch = tg_launcher.launch
 dictate_send = voice.send_win_h
@@ -90,6 +91,7 @@ class _Bridge(QObject):
     chat_done = Signal(object)
     undecided = Signal(str, str)
     cost_warned = Signal(float, float)
+    cost_failed = Signal(str)
     autostart_done = Signal(bool, str)
 
 
@@ -120,6 +122,7 @@ class PetApp:
             self.history.prune()
         except OSError as e:
             self.errors.append(f"history: {e}")
+        self._pruned_on = date.today()
         self.tracker = InboxTracker(s.stale_minutes)
         self._down = False
         self._idle_since: datetime | None = datetime.now()
@@ -140,6 +143,7 @@ class PetApp:
         self.bridge.chat_done.connect(self._chat_done, Qt.QueuedConnection)
         self.bridge.undecided.connect(self._undecided, Qt.QueuedConnection)
         self.bridge.cost_warned.connect(self._cost_warned, Qt.QueuedConnection)
+        self.bridge.cost_failed.connect(self._cost_failed, Qt.QueuedConnection)
         self.bridge.autostart_done.connect(self._autostart_done, Qt.QueuedConnection)
         self._celebrated: set[str] = set()
         self._celebrate_lock = threading.Lock()
@@ -150,6 +154,10 @@ class PetApp:
         self.cost_item: InboxItem | None = None
         self._cost_day: date | None = None
         self._cost_checking = False
+        self._asking_cost = False
+        self.digest_item: InboxItem | None = None
+        self._digest_day: date | None = None
+        self._digest_text = DIGEST_PLACEHOLDER
         self._pump_lock = threading.Lock()
         self._need_cost = False
         self._chat_shown = (False, 0)
@@ -211,7 +219,7 @@ class PetApp:
                                      toplevel=git_toplevel)
         self.messages = MessageQueue(history=self.history)
         self.cost_watch = CostWatch(lambda: self.settings.daily_cost_warn_usd, lambda: costs.today_total_usd(),
-                                    self.alerts, self.bridge.cost_warned.emit)
+                                    self.alerts, self.bridge.cost_warned.emit, on_error=self.bridge.cost_failed.emit)
         self.broker: Broker | None = None
         try:
             token = hook_token(dirs.config_dir)
@@ -232,6 +240,7 @@ class PetApp:
                                 inbox=lambda: inbox_lines(self.current_items()), on_text=self.bridge.chat_text.emit,
                                 on_done=self.bridge.chat_done.emit, runner=chat_runner,
                                 token=self.broker.orchestrator_token if self.broker else None)
+        self.chat.digest_provider = lambda: self._digest_text
         for sid in self.chat.session_ids():
             self.table.hide(sid)
         self.chat_panel = ChatPanel()
@@ -288,10 +297,12 @@ class PetApp:
         threading.Thread(target=work, daemon=True).start()
 
     def _apply_poll(self, entries, error) -> None:
+        if self._down:
+            return
         self._polling = False
         if error is None:
             self.table.apply_agents(entries, time.time(), {a.session_id for a in self.approvals.pending()})
-            if self._tg_auto:
+            if self._tg_auto and self.settings.daily_cost_warn_usd is not None:
                 self._tg_auto = False
                 if self.settings.telegram_inbound and not tg_launcher.is_running(self.table.sessions()):
                     self._launch_telegram()
@@ -365,6 +376,13 @@ class PetApp:
             self.tray.showMessage("Pet Orchestrator", f"{title}\n{detail}")
         self.refresh()
 
+    def _cost_failed(self, error: str) -> None:
+        if self._down or self._cost_day == date.today():
+            return
+        self._cost_day = date.today()
+        self.cost_item = InboxItem("cost", "", COST_UNAVAILABLE, error, time.time())
+        self.refresh()
+
     def current_items(self) -> list[InboxItem]:
         return self._items
 
@@ -378,9 +396,13 @@ class PetApp:
             self.chat_panel.set_enabled(False, reason)
 
     def ask_cost(self) -> None:
-        if self._down or self.settings.daily_cost_warn_usd is not None:
+        if self._down or self._asking_cost or self.settings.daily_cost_warn_usd is not None:
             return
-        v = ask_threshold()
+        self._asking_cost = True
+        try:
+            v = ask_threshold()
+        finally:
+            self._asking_cost = False
         self._need_cost = v is None
         if v is not None:
             save_setting(self.config_path, "daily_cost_warn_usd", v)
@@ -421,6 +443,7 @@ class PetApp:
         self._tg_asking = True
         self.tray.set_telegram(False, starting=True)
         try:
+            self.ask_cost()
             if QMessageBox.question(None, "Pet Orchestrator", tg_launcher.TAKEOVER_WARNING) == QMessageBox.Yes:
                 self._launch_telegram()
         finally:
@@ -428,7 +451,10 @@ class PetApp:
         self.refresh()
 
     def _launch_telegram(self) -> None:
-        if self.broker is None or not tg_launch(self.settings.orchestrator_model, token=self.broker.telegram_token):
+        if self.settings.daily_cost_warn_usd is None:
+            self._tg_since = None
+            self._show_notice([NEED_COST])
+        elif self.broker is None or not tg_launch(self.settings.orchestrator_model, token=self.broker.telegram_token):
             self._tg_since = None
             self._show_notice(["Could not start the Telegram chat"])
         else:
@@ -478,6 +504,9 @@ class PetApp:
             self.pet.sprite.look_at(angle)
 
     def _digest_tick(self) -> None:
+        if self._pruned_on != date.today():
+            self._pruned_on = date.today()
+            threading.Thread(target=self._prune, daemon=True).start()
         if not self.digest.poll():
             return
         self._digest_due = True
@@ -486,6 +515,12 @@ class PetApp:
             QTimer.singleShot(DIGEST_FALLBACK_MS, self._digest_send)
         else:
             self._digest_send()
+
+    def _prune(self) -> None:
+        try:
+            self.history.prune()
+        except OSError as e:
+            log.warning("history prune failed: %s", type(e).__name__)
 
     def _costs_done(self) -> None:
         if self.cost_window.isVisible():
@@ -506,11 +541,15 @@ class PetApp:
             self.history.append("digest", quiet=self.quiet)
         except OSError as e:
             log.warning("digest history append failed: %s", type(e).__name__)
-        if not self.quiet:
+        self._digest_text = "\n".join(lines)
+        if self.quiet:
+            self._digest_day = today
+            self.digest_item = InboxItem("digest", "", lines[0], "\n".join(lines[1:]), time.time())
+        else:
             self.transient.show("waving", WAVE_S)
             self._show_notice(lines)
             self._refresh_after(WAVE_S)
-            self.refresh()
+        self.refresh()
         self._alert("digest", "\n".join(lines))
 
     def _show_notice(self, lines: list[str]) -> None:
@@ -537,8 +576,10 @@ class PetApp:
         self._pump({a.session_id for a in pending})
         if self.cost_item and self._cost_day != date.today():
             self.cost_item = None
+        if self.digest_item and self._digest_day != date.today():
+            self.digest_item = None
         items = self.tracker.items(self.table, self.approvals, now) + build_extra_items(
-            self.dispatcher, self.messages, self.cost_item)
+            self.dispatcher, self.messages, self.cost_item) + ([self.digest_item] if self.digest_item else [])
         self._items = items
         if any(s.status in ACTIVE for s in sessions):
             self._idle_since = None
@@ -666,7 +707,7 @@ class PetApp:
         self.chat_panel.open(draft="", cwd=cwd)
 
     def _check_status(self, sid: str) -> None:
-        item = next((i for i in self._items if i.kind == "stale" and i.session_id == sid), None)
+        item = next((i for i in self._items if i.kind == "stale" and i.background and i.session_id == sid), None)
         if self._down or item is None or (sid, item.created_at) in self._status_asked:
             return
         self._status_asked.add((sid, item.created_at))
@@ -720,6 +761,7 @@ class PetApp:
         if self._down:
             return
         self._down = True
+        self.timer.stop()
         self.eye_timer.stop()
         self.digest_timer.stop()
         self.cost_timer.stop()
@@ -730,7 +772,8 @@ class PetApp:
         if self.broker:
             self.broker.stop()
         self.tray.hide()
-        for w in (self.notice, self.confetti, self.cost_window, self.history_window, self.paw_menu, self.chat_panel):
+        for w in (self.notice, self.confetti, self.cost_window, self.history_window, self.paw_menu, self.chat_panel,
+                  self.bubble, self.panel, self.pet):
             if w is not None:
                 w.hide()
 
