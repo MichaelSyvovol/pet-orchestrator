@@ -2,11 +2,12 @@ import os
 import subprocess
 import sys
 import io
+import threading
 import time
 
-from conftest import TOKEN
-from petorch.hooks import session_start
-from petorch.hooks.session_start import main
+from conftest import TOKEN, wait_until
+from petorch.hooks import relay
+from petorch.hooks.relay import main
 
 
 def test_exits_fast_when_broker_down(tmp_path):
@@ -82,6 +83,40 @@ def test_hook_startup_subprocess_fast_and_silent(tmp_path):
     (cfg / "config.json").write_text('{"port": 1}', "utf-8")
     env = {**os.environ, "APPDATA": str(tmp_path)}
     start = time.perf_counter()
-    r = subprocess.run([sys._base_executable, "-I", "-S", session_start.__file__], input="{}", text=True,
+    r = subprocess.run([sys._base_executable, "-I", "-S", relay.__file__], input="{}", text=True,
                        capture_output=True, env=env)
     assert r.returncode == 0 and r.stdout == "" and r.stderr == "" and time.perf_counter() - start < 0.5
+
+
+def test_relayed_event_with_pet_off_is_fast_and_silent(tmp_path):
+    cfg = tmp_path / "pet-orchestrator"
+    cfg.mkdir()
+    (cfg / "hook-token").write_text("t", "utf-8")
+    (cfg / "config.json").write_text('{"port": 1}', "utf-8")
+    env = {**os.environ, "APPDATA": str(tmp_path)}
+    start = time.perf_counter()
+    r = subprocess.run([sys._base_executable, "-I", "-S", relay.__file__, "UserPromptSubmit", "3"],
+                       input='{"session_id":"s1"}', text=True, capture_output=True, env=env)
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == "" and time.perf_counter() - start < 0.5
+
+
+def test_relays_event_and_prints_nothing_for_empty_reply(broker, tmp_path):
+    (tmp_path / "hook-token").write_text(TOKEN, "utf-8")
+    out = io.StringIO()
+    main(stdin=io.StringIO('{"session_id":"s5","cwd":"x"}'), env={"CLAUDE_CODE_MESSAGING_TOKEN": "tok"},
+         port=broker.port, config_dir=tmp_path, event="UserPromptSubmit", read_s=3, stdout=out)
+    assert broker.table.get("s5") is not None and out.getvalue() == "" and "s5" not in broker.messaging
+
+
+def test_permission_request_prints_the_decision(broker, tmp_path):
+    (tmp_path / "hook-token").write_text(TOKEN, "utf-8")
+    out = io.StringIO()
+    body = '{"session_id":"s1","cwd":"x","tool_name":"Bash","tool_input":{"command":"git push"}}'
+    t = threading.Thread(target=lambda: main(stdin=io.StringIO(body), env={}, port=broker.port, config_dir=tmp_path,
+                                             event="PermissionRequest", read_s=5, stdout=out))
+    t.start()
+    wait_until(lambda: broker.approvals.pending())
+    [a] = broker.approvals.pending()
+    broker.approvals.decide(a.request_id, "accept", "pet")
+    t.join(5)
+    assert '"behavior": "allow"' in out.getvalue()
