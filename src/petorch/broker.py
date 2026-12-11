@@ -2,6 +2,7 @@ import hmac
 import json
 import logging
 import secrets
+import sys
 import threading
 import time
 from dataclasses import asdict
@@ -33,6 +34,10 @@ NO_FINAL = "no final message yet"
 class _Server(ThreadingHTTPServer):
     allow_reuse_address = False
     daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
 
 
 class Broker:

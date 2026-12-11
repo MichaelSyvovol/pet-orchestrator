@@ -480,3 +480,14 @@ def test_confirmation_codes_never_leak(full_broker, tmp_path, monkeypatch, capsy
     out = "".join(replies) + capsys.readouterr().out + caplog.text + _history(tmp_path) + repr(b.alerts.log)
     assert '"ok": true' in "".join(replies[-2:]) and '"decided_by": "telegram"' in out
     assert not any(found(c, out) for c in codes)
+
+
+def test_client_reset_is_not_logged(capsys):
+    from petorch.broker import _Server
+    srv = _Server.__new__(_Server)
+    for exc in (ConnectionResetError, ConnectionAbortedError):
+        try:
+            raise exc
+        except exc:
+            srv.handle_error(None, ("127.0.0.1", 1))
+    assert capsys.readouterr().err == ""
