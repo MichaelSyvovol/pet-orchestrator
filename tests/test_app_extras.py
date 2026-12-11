@@ -6,6 +6,7 @@ from datetime import date, datetime
 
 import pytest
 from PySide6.QtCore import QPoint
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from conftest import post, wait_until
@@ -14,6 +15,8 @@ from petorch.costs import CostMeter
 from petorch.digest import DigestTrigger
 from petorch.reactions import Transient
 from petorch.sessions import HookEvent
+from petorch.stale import STATUS_QUESTION
+from petorch.voice import HINT
 
 
 def pump(pred):
@@ -57,7 +60,29 @@ def test_autostart_toggle(pet_app, monkeypatch):
     assert not pet_app.tray.autostart_action.isChecked()
     monkeypatch.setattr(app_mod.autostart, "enable", lambda: (_ for _ in ()).throw(OSError("no powershell")))
     pet_app.tray.autostart_action.setChecked(True)
-    assert not pet_app.tray.autostart_action.isChecked() and "no powershell" in pet_app.notice.text()
+    assert pump(lambda: not pet_app.tray.autostart_action.isChecked() and "no powershell" in pet_app.notice.text())
+    assert pet_app.tray.autostart_action.isEnabled()
+
+
+def test_autostart_runs_off_ui_thread_and_hides_argv(pet_app, monkeypatch):
+    gate, threads = threading.Event(), []
+
+    def enable():
+        threads.append(threading.current_thread())
+        gate.wait(5)
+        raise subprocess.TimeoutExpired(["powershell", "-EncodedCommand", "SECRETBLOB"], 30)
+
+    monkeypatch.setattr(app_mod.autostart, "enable", enable)
+    pet_app.tray.autostart_action.setChecked(True)
+    assert pet_app.tray.autostart_action.isChecked() and not pet_app.tray.autostart_action.isEnabled()
+    gate.set()
+    assert pump(lambda: not pet_app.tray.autostart_action.isChecked() and pet_app.notice.isVisible())
+    assert threads[0] is not threading.main_thread()
+    assert "TimeoutExpired" in pet_app.notice.text() and "SECRETBLOB" not in pet_app.notice.text()
+    monkeypatch.setattr(app_mod.autostart, "enable", lambda: None)
+    pet_app.tray.autostart_action.setChecked(True)
+    assert pump(lambda: pet_app.tray.autostart_action.isEnabled())
+    assert pet_app.tray.autostart_action.isChecked()
 
 
 def test_history_window_opens(pet_app):
@@ -221,3 +246,125 @@ def test_digest_notice_stays_on_screen(calm_app, monkeypatch):
     pet_app.digest = DigestTrigger(lambda: 0.0, clock=lambda: datetime(2026, 12, 10, 8, 0))
     pet_app._digest_tick()
     assert pet_app.notice.isVisible() and avail.contains(pet_app.notice.frameGeometry())
+
+
+def test_check_status_queues_once(pet_app, monkeypatch):
+    calls = []
+    monkeypatch.setattr(pet_app.messages, "enqueue", lambda sid, text, by: calls.append((sid, text, by)) or "m1")
+    pet_app.table.apply_hook(HookEvent("UserPromptSubmit", "s1", r"D:\work\alpha", {}, 1.0))
+    pet_app.refresh()
+    pet_app.panel.check_status.emit("s1"); pet_app.panel.check_status.emit("s1")
+    assert calls == [("s1", STATUS_QUESTION, "pet")] and "queued" in pet_app.notice.text()
+    pet_app.bubble.check_status.emit("s1")
+    pet_app.table.apply_hook(HookEvent("UserPromptSubmit", "s1", r"D:\work\alpha", {}, 2.0))
+    pet_app.refresh()
+    pet_app.bubble.check_status.emit("s1"); pet_app.panel.check_status.emit("gone")
+    assert calls == [("s1", STATUS_QUESTION, "pet")] * 2
+
+
+def test_quiet_reaches_alerts(pet_app):
+    pet_app.set_quiet(True)
+    assert pet_app.alerts.send("digest", "x") is False and pet_app.sent_texts == []
+    assert pet_app.alerts.send("approval", "y") is True
+    pet_app.set_quiet(False); pet_app._alert("stale", "zz")
+    assert wait_until(lambda: any(t.startswith("zz") for t in pet_app.sent_texts))
+
+
+def test_paw_chat_dictate_pause(pet_app, monkeypatch):
+    opened, dictated = [], []
+    monkeypatch.setattr(pet_app.chat_panel, "open", lambda draft="", cwd=None: opened.append((draft, cwd)))
+    monkeypatch.setattr(app_mod.voice, "dictate", lambda panel, **kw: dictated.append(panel))
+    pet_app._paw_choice("chat"); pet_app._paw_choice("dictate"); pet_app._paw_choice("pause")
+    assert opened == [("", None)] and dictated == [pet_app.chat_panel] and pet_app.notice.text() == HINT
+    assert pet_app.broker.paused is True
+    pet_app._paw("right")
+    assert {a.text(): a.isChecked() for a in pet_app.paw_menu.actions()}["Pause"] is True
+    pet_app.paw_menu.close()
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_dictate_reports_failed_send(pet_app, monkeypatch, ok):
+    sent = []
+    monkeypatch.setattr(app_mod, "dictate_send", lambda: sent.append(1) or ok)
+    pet_app._paw_choice("dictate")
+    assert pet_app.notice.text() == HINT and pet_app.chat_panel.isVisible() and sent == []
+    assert pump(lambda: sent == [1])
+    QTest.qWait(50)
+    assert pet_app.notice.text() == (HINT if ok else "Could not start voice typing.")
+
+
+def test_pause_without_broker(pet_app):
+    broker, pet_app.broker = pet_app.broker, None
+    try:
+        pet_app._paw_choice("pause")
+        assert pet_app.notice.text() == "Broker is not running; Pause is unavailable."
+        pet_app._paw("right")
+        assert {a.text(): a.isChecked() for a in pet_app.paw_menu.actions()}["Pause"] is False
+        pet_app.paw_menu.close()
+    finally:
+        pet_app.broker = broker
+
+
+def test_accepted_drop_opens_chat_with_cwd(pet_app, monkeypatch, tmp_path):
+    opened = []
+    monkeypatch.setattr(pet_app.chat_panel, "open", lambda draft="", cwd=None: opened.append((draft, cwd)))
+    monkeypatch.setattr(app_mod, "drop_cwd", lambda p: tmp_path)
+    pet_app._dropped(tmp_path / "f.txt")
+    assert opened == [("", tmp_path)]
+
+
+def test_dispatched_worker_stop_celebrates_once(calm_app, monkeypatch):
+    pet_app, h = calm_app, f"/h/{calm_app.broker._token}"
+    monkeypatch.setattr(pet_app.dispatcher, "model_of", lambda sid: "haiku" if sid == "w1" else None)
+    post(pet_app.broker, f"{h}/Stop", {"session_id": "w1", "cwd": "x"})
+    assert pump(lambda: pet_app.pet.sprite.state == "celebrate")
+    pet_app.transient = Transient()
+    post(pet_app.broker, f"{h}/Stop", {"session_id": "w1", "cwd": "x"})
+    post(pet_app.broker, f"{h}/Stop", {"session_id": "other", "cwd": "x"})
+    QTest.qWait(100); pet_app.refresh()
+    assert pet_app.pet.sprite.state != "celebrate"
+
+
+def test_dispatched_stop_marked_even_when_detector_celebrates(pet_app, monkeypatch):
+    got, hits = [], iter([True, False])
+    pet_app.bridge.celebrate.connect(lambda: got.append(1))
+    monkeypatch.setattr(pet_app.dispatcher, "model_of", lambda sid: "haiku")
+    monkeypatch.setattr(pet_app.detector, "observe", lambda ev: next(hits))
+    ev = HookEvent("Stop", "w1", "x", {}, 1.0)
+    pet_app._on_hook(ev); pet_app._on_hook(ev)
+    assert got == [1]
+
+
+def test_cost_meter_counts_turn_orchestrator(pet_app, monkeypatch):
+    monkeypatch.setattr(pet_app.chat, "session_ids", lambda: {"orc-1"})
+    pet_app.open_costs()
+    assert "orc-1" in pet_app._orch_ids
+
+
+def test_digest_falls_back_when_costs_never_finish(calm_app, monkeypatch):
+    pet_app, gate, sent = calm_app, threading.Event(), []
+
+    def run(argv, **kw):
+        gate.wait(5)
+        return subprocess.CompletedProcess(argv, 0, stdout='{"session": []}')
+
+    meter = CostMeter(run=run, which=lambda n: "npx")
+    monkeypatch.setattr(app_mod.costs, "default", meter)
+    monkeypatch.setattr(app_mod, "DIGEST_FALLBACK_MS", 20)
+    monkeypatch.setattr(pet_app, "_alert", lambda kind, text: sent.append(kind))
+    pet_app.digest = DigestTrigger(lambda: 0.0, clock=lambda: datetime(2026, 12, 10, 8, 0))
+    try:
+        pet_app._digest_tick()
+        assert meter.busy and sent == []
+        assert pump(lambda: pet_app.notice.isVisible())
+        assert sent == ["digest"] and meter.busy
+    finally:
+        gate.set()
+
+
+def test_shutdown_releases_cost_callback(pet_app):
+    assert app_mod.costs.default.on_done is not None
+    pet_app.shutdown()
+    assert app_mod.costs.default.on_done is None
+    pet_app.celebrate()
+    assert not pet_app.confetti.isVisible() and pet_app.transient.current() != "celebrate"
