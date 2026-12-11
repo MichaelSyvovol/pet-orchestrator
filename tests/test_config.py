@@ -2,6 +2,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+from petorch import pets
 from petorch.config import Settings, app_dirs, hook_token, load_settings, save_setting, save_settings
 from petorch.reactions import DEFAULT_TEST_PATTERNS
 
@@ -144,8 +145,8 @@ def test_blocked_quiet_hours_validated(tmp_path):
 
 def test_default_pet_paths_point_into_repo_pets():
     s = Settings()
-    assert str(s.pet_meta).endswith(r"pets\robot\pet_request.json")
-    assert str(s.pet_sheet).endswith(r"pets\robot\spritesheet-extended.png")
+    assert s.pet_meta == pets.PETS_DIR / "robot" / "pet_request.json"
+    assert s.pet_sheet == pets.PETS_DIR / "robot" / "spritesheet-extended.png"
 
 
 def test_test_patterns_setting(tmp_path):
