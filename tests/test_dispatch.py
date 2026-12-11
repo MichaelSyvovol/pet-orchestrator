@@ -132,7 +132,7 @@ def test_validate_accepts_full_model_id(roots):
 def test_argv_and_name():
     assert worker_name("Fix Gate!", "w1a2b3c") == "fix-gate-w1a2b3c" and worker_name("", "w1") == "worker-w1"
     assert worker_argv("n", "haiku", "auto", "do it", True) == \
-        ["claude", "--bg", "-n", "n", "--model", "haiku", "--permission-mode", "auto", "-w", "do it"]
+        ["claude", "--bg", "-w", "-n", "n", "--model", "haiku", "--permission-mode", "auto", "do it"]
 
 def test_paused_refuses_and_launches_nothing(roots):
     d = make(paused=lambda: True)
@@ -163,6 +163,25 @@ def test_worktree_check_skips_blocked_and_empty_session_cwds(roots):
     d = make(table=t, toplevel=lambda p: asked.append(p) or "repo-a")
     d.dispatch(req(roots))
     assert asked == [str(roots.proj_real)] and "-w" not in d.launched[0][0]
+
+def test_worktree_check_skips_session_cwds_that_fail_resolve(roots):
+    _winapi.CreateJunction(str(roots.outside), str(roots.work / "link"))
+    t = SessionTable()
+    t.apply_hook(HookEvent("UserPromptSubmit", "s1", str(roots.work / "link"), {}, 1.0))
+    t.apply_hook(HookEvent("UserPromptSubmit", "s2", str(roots.work / "gone"), {}, 1.0))
+    asked = []
+    d = make(table=t, toplevel=lambda p: asked.append(p) or "repo-a")
+    d.dispatch(req(roots))
+    assert asked == [str(roots.proj_real)] and "-w" not in d.launched[0][0]
+
+def test_expired_overcap_refused_for_everyone_and_dropped(roots):
+    d = make(cap=lambda: 0); r = d.dispatch(req(roots))
+    now[0] += dispatch.OVERCAP_TTL_S; assert [o.id for o in d.overcaps()] == [r.id]
+    now[0] += 1
+    assert d.overcaps() == []
+    for by in ("pet", "cli", "telegram"):
+        assert not d.decide_overcap(r.id, "accept", by)
+    assert d.launched == [] and dispatch.OVERCAP_TTL_S == 3600
 
 def test_cap_overcap_accept_skip_and_first_wins(roots):
     d = make(cap=lambda: 1); d.dispatch(req(roots))
@@ -303,6 +322,14 @@ def test_run_launch_needs_backgrounded_line(monkeypatch):
     assert run_launch(argv, "D:/x") == -1
     monkeypatch.setattr(dispatch.subprocess, "run", _fake_run(exc=OSError("nope")))
     assert run_launch(argv, "D:/x") == -1
+
+def test_run_launch_gives_workers_an_empty_petorch_token(monkeypatch):
+    monkeypatch.setenv("PETORCH_TOKEN", "owner-secret"); monkeypatch.setenv("PETORCH_PROBE", "kept")
+    seen = []
+    monkeypatch.setattr(dispatch.subprocess, "run", _fake_run(0, "backgrounded · 5e657966 · fix-w1\n", seen=seen))
+    assert run_launch(worker_argv("fix-w1", "haiku", "auto", "do it", False), "D:/x") == 0
+    env = seen[0][1]["env"]
+    assert env["PETORCH_TOKEN"] == "" and env["PETORCH_PROBE"] == "kept" and os.environ["PETORCH_TOKEN"] == "owner-secret"
 
 def test_git_toplevel():
     seen = []

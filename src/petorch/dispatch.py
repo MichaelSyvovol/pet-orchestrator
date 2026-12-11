@@ -17,6 +17,7 @@ MODES = ("auto", "acceptEdits", "default", "plan", "dontAsk")
 MODELS = ("haiku", "sonnet", "opus", "fable")
 CANCEL_WINDOW_S = 10
 LAUNCH_GRACE_S = 60
+OVERCAP_TTL_S = 3600
 MAX_TASK = 8000
 STOP_ARGV = ["claude", "stop"]
 
@@ -124,8 +125,8 @@ def worker_name(name: str, id: str) -> str:
 
 
 def worker_argv(name, model, mode, task, worktree: bool) -> list[str]:
-    return ["claude", "--bg", "-n", name, "--model", model, "--permission-mode", mode,
-            *(["-w"] if worktree else []), task]
+    return ["claude", "--bg", *(["-w"] if worktree else []), "-n", name, "--model", model, "--permission-mode", mode,
+            task]
 
 
 def git_toplevel(path: str, run=subprocess.run) -> str | None:
@@ -143,7 +144,7 @@ def git_toplevel(path: str, run=subprocess.run) -> str | None:
 def run_launch(argv: list[str], cwd: str) -> int:
     try:
         r = subprocess.run(argv, cwd=cwd, timeout=60, capture_output=True, encoding="utf-8", errors="replace",
-                           creationflags=_NO_WINDOW)
+                           creationflags=_NO_WINDOW, env={**os.environ, "PETORCH_TOKEN": ""})
     except (OSError, subprocess.TimeoutExpired):
         return -1
     if "Workspace not trusted" in (r.stdout or "") + (r.stderr or ""):
@@ -226,9 +227,9 @@ class Dispatcher:
         return count
 
     def _new_id(self) -> str:
-        while (id := "w" + secrets.token_hex(3)) in self._launches or id in self._overcaps:
+        while (launch_id := "w" + secrets.token_hex(3)) in self._launches or launch_id in self._overcaps:
             pass
-        return id
+        return launch_id
 
     def _reserve(self, req: DispatchRequest, cwd: str, id: str) -> tuple[Launch, list[str]]:
         now = self.clock()
@@ -246,9 +247,14 @@ class Dispatcher:
                 cache[p] = self.toplevel(p)
             return cache[p]
 
-        blocked = BLOCKED_ROOT if self.blocked is None else PureWindowsPath(self.blocked)
+        def resolved(p: str) -> str | None:
+            try:
+                return str(resolve_cwd(p, self.root, self.blocked))
+            except Refused:
+                return None
+
         mine = top(cwd)
-        return mine is not None and any(c and string_refusal(c, blocked) is None and top(c) == mine for c in others)
+        return mine is not None and any((r := resolved(c)) is not None and top(r) == mine for c in others)
 
     def _fail(self, launch: Launch, message: str) -> DispatchResult:
         with self._lock:
@@ -287,25 +293,25 @@ class Dispatcher:
         except Refused as e:
             return DispatchResult("refused", str(e))
         with self._lock:
-            id = self._new_id()
+            launch_id = self._new_id()
             running, cap = self._running(), self.cap()
             if running < cap:
-                launch, others = self._reserve(req, str(cwd), id)
+                launch, others = self._reserve(req, str(cwd), launch_id)
             else:
-                self._overcaps[id] = OverCap(id, req, str(cwd), self.clock())
+                self._overcaps[launch_id] = OverCap(launch_id, req, str(cwd), self.clock())
         if running < cap:
             return self._launch(launch, others)
-        name = worker_name(req.name, id)
-        self._alert("overcap", f"Over the worker cap ({running}/{cap}): {name} ({req.model}) in {cwd.name}: {req.task}", id)
-        self.history.append("dispatch", id=id, status="overcap", model=req.model, cwd=str(cwd), reason=req.reason)
-        return DispatchResult("overcap", OVERCAP.format(running=running, cap=cap, id=id), id)
+        name = worker_name(req.name, launch_id)
+        self._alert("overcap", f"Over the worker cap ({running}/{cap}): {name} ({req.model}) in {cwd.name}: {req.task}", launch_id)
+        self.history.append("dispatch", id=launch_id, status="overcap", model=req.model, cwd=str(cwd), reason=req.reason)
+        return DispatchResult("overcap", OVERCAP.format(running=running, cap=cap, id=launch_id), launch_id)
 
     def decide_overcap(self, id: str, decision: str, by: str) -> bool:
         if decision not in ("accept", "skip") or by not in DECIDERS:
             return False
         with self._lock:
             card = self._overcaps.get(id)
-            if card is None or card.decision is not None:
+            if card is None or card.decision is not None or self._expired(card):
                 return False
             if by == "telegram" and not self._alerted(id, "overcap", card.created_at):
                 return False
@@ -372,8 +378,13 @@ class Dispatcher:
             return [replace(l) for l in self._launches.values()
                     if not l.cancelled and now <= l.started_at + CANCEL_WINDOW_S]
 
+    def _expired(self, card: OverCap) -> bool:
+        return self.clock() - card.created_at > OVERCAP_TTL_S
+
     def overcaps(self) -> list[OverCap]:
         with self._lock:
+            for card_id in [o.id for o in self._overcaps.values() if o.decision is None and self._expired(o)]:
+                del self._overcaps[card_id]
             return [replace(o) for o in self._overcaps.values() if o.decision is None]
 
     def model_of(self, session_id: str) -> str | None:
