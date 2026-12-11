@@ -41,3 +41,11 @@ def test_state_and_badge(app):
     p.set_state(False, 0); assert p.status.text() == ""
     p.set_badge("fable", True); assert p.badge.text() == "Opus (fallback)"
     p.set_badge("fable", False); assert p.badge.text() == "Orchestrator · fable"
+
+
+def test_roll_day_waits_for_reply_end(app):
+    p = ChatPanel(); p.roll_day(date(2026, 12, 11))
+    p.set_state(True, 0); p.append_reply("Hel")
+    p.roll_day(date(2026, 12, 12)); p.append_reply("lo"); p.end_reply()
+    p.roll_day(date(2026, 12, 12)); assert "Pet: Hello" in p.log.toPlainText()
+    p.set_state(False, 0); p.roll_day(date(2026, 12, 12)); assert p.log.toPlainText() == ""
