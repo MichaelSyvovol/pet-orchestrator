@@ -70,3 +70,8 @@ def test_digest_empty_and_caps():
     rows = [H("Stop", rf"D:\work\p{i}", str(i)) for i in range(5)]
     assert build_digest(rows, [], 0.0)[0] == "Finished: 5 sessions (p0, p1, p2, +2)"
     assert build_digest(rows[:1], [], 0.0)[0] == "Finished: 1 session (p0)"
+
+
+def test_digest_stuck_line_uses_short_path():
+    stuck = [InboxItem("failed", "s1", "alpha", "", 1.0, folder=r"D:\work\apps\alpha")]
+    assert build_digest([], stuck, None)[1] == "Stuck: 1 (apps\\alpha: failed)"

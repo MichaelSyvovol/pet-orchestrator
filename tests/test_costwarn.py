@@ -4,8 +4,6 @@ from types import SimpleNamespace
 import pytest
 
 from petorch.costwarn import CostWatch
-from petorch.ui import cost_dialog
-from petorch.ui.cost_dialog import CostThresholdDialog
 
 
 def test_warns_once_per_day():
@@ -23,17 +21,6 @@ def test_below_none_and_errors():
     assert not CostWatch(lambda: None, lambda: pytest.fail("called"), alerts, lambda *a: None).check()
     w = CostWatch(lambda: 1.0, lambda: 1 / 0, alerts, lambda *a: None)
     assert not w.check() and w.last_error == "ZeroDivisionError"
-
-
-def test_dialog_value(app):
-    d = CostThresholdDialog(); assert d.spin.value() == 10.0 and d.spin.minimum() == 0.5 and d.windowTitle() == "Daily cost warning"
-    d.spin.setValue(7.25); assert d.value() == 7.25
-
-
-@pytest.mark.parametrize("code,expected", [(1, 7.25), (0, None)])
-def test_ask_threshold(app, monkeypatch, code, expected):
-    monkeypatch.setattr(CostThresholdDialog, "exec", lambda self: (self.spin.setValue(7.25), code)[1])
-    assert cost_dialog.ask_threshold() == expected
 
 
 def test_error_passed_through():

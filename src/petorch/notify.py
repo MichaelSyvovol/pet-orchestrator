@@ -59,5 +59,8 @@ class PopupQueue:
     def mark_shown(self, item: InboxItem) -> None:
         self._shown.add(item_key(item))
 
+    def unmark(self, item: InboxItem) -> None:
+        self._shown.discard(item_key(item))
+
     def is_live(self, item: InboxItem, items: list[InboxItem]) -> bool:
         return item_key(item) in {item_key(i) for i in items}
