@@ -11,7 +11,7 @@ from typing import Callable
 
 from petorch.alerts import Alerts
 from petorch.approvals import ApprovalQueue, hook_response
-from petorch.dispatch import Dispatcher, DispatchRequest
+from petorch.dispatch import BLOCKED, BLOCKED_ROOT, DEVICE, Dispatcher, DispatchRequest, string_refusal
 from petorch.history import History
 from petorch.msgqueue import MessageQueue, valid_pipe
 from petorch.sessions import HookEvent, SessionTable
@@ -101,7 +101,14 @@ class Broker:
             return False
         return self.approvals.decide(rid, decision, by)
 
+    def _off_limits(self, sid) -> str | None:
+        row = self.table.get(sid) if isinstance(sid, str) else None
+        msg = string_refusal(row.cwd, BLOCKED_ROOT) if row else None
+        return msg if msg in (BLOCKED, DEVICE) else None
+
     def _final(self, sid) -> dict:
+        if msg := self._off_limits(sid):
+            return {"text": None, "message": msg}
         path = self.transcripts.get(sid) if isinstance(sid, str) else None
         real = allowed_transcript(path) if path else None
         if real is None:
@@ -151,6 +158,8 @@ class Broker:
             return 200, NOT_AVAILABLE
         if self.table.get(sid) is None:
             return 200, {"ok": False, "message": "unknown session"}
+        if msg := self._off_limits(sid):
+            return 200, {"ok": False, "message": msg}
         try:
             mid = self.messages.enqueue(sid, text, by)
         except ValueError:

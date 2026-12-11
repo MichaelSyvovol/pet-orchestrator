@@ -7,7 +7,7 @@ import pytest
 from conftest import TOKEN, get, post, post_raw, start_permission_request_in_thread, wait_until
 from petorch.approvals import ApprovalQueue
 from petorch.broker import Broker
-from petorch.dispatch import PAUSED
+from petorch.dispatch import BLOCKED, DEVICE, PAUSED
 from petorch.history import History
 from petorch.sessions import HookEvent, SessionTable
 
@@ -400,3 +400,14 @@ def test_unknown_token_refused_and_hooks_need_owner(full_broker):
     assert b.table.sessions() == [] and b.forbidden == 3
     assert post(b, "/h/nope/Stop", {"session_id": "s1", "cwd": "x"}).status == 403 and b.forbidden == 4
 
+
+
+@pytest.mark.parametrize("cwd,msg", [(r"C:\work\x", BLOCKED), ("c:/WORK", BLOCKED), (r"\\server\share\x", DEVICE)])
+def test_message_and_final_refuse_blocked_session_cwd(full_broker, cwd, msg):
+    b = full_broker
+    post(b, f"/h/{TOKEN}/Stop", {"session_id": "s1", "cwd": cwd, "transcript_path": r"C:\elsewhere\t.jsonl"})
+    for tok in (TOKEN, b.orchestrator_token, b.telegram_token):
+        assert post(b, f"/api/{tok}/message", {"session_id": "s1", "text": "hi", "by": "cli"}).json() == \
+            {"ok": False, "message": msg}
+        assert post(b, f"/api/{tok}/final", {"session_id": "s1"}).json() == {"text": None, "message": msg}
+    assert b.messages._msgs == {}
