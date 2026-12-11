@@ -124,3 +124,49 @@ def test_on_done_and_module_total(monkeypatch):
     assert done == [1] and m.today_total_usd() == 2.5
     monkeypatch.setattr(costs, "default", m)
     assert costs.today_total_usd() == 2.5
+
+
+def test_attempt_stamped_when_it_starts():
+    clock = [1000.0]
+
+    def run(args, **kw):
+        clock[0] += 200
+        return SimpleNamespace(returncode=0, stdout=_text(), stderr="")
+    m = CostMeter(run=run, which=npx, clock=lambda: clock[0])
+    m.refresh()
+    clock[0] = 1301.0
+    assert m.refresh_async(300) is True and wait_until(lambda: not m.busy)
+
+
+def test_today_total_raises_on_error():
+    m = CostMeter(which=lambda n: None)
+    m.refresh()
+    with pytest.raises(RuntimeError, match="npx not found"):
+        m.today_total_usd()
+
+
+def _sequence(*runs):
+    runs = list(runs)
+    return lambda args, **kw: runs.pop(0)(args, **kw)
+
+
+def test_failed_refresh_keeps_todays_good_total_and_warning():
+    from petorch.costwarn import CostWatch
+    m = CostMeter(run=_sequence(returns(0, _text(ROW("a", _at(TODAY), 12.0))), raises(OSError("x"))), which=npx)
+    m.refresh(); m.refresh()
+    assert m.summary(TODAY).error and m.today_total_usd() == 12.0
+    warned, errs = [], []
+    alerts = SimpleNamespace(send_async=lambda *a: None)
+    assert CostWatch(lambda: 10.0, m.today_total_usd, alerts, lambda t, th: warned.append(t), on_error=errs.append).check()
+    assert warned == [12.0] and errs == []
+
+
+def test_failed_refresh_after_good_fetch_yesterday_raises():
+    clock = [datetime.combine(TODAY - timedelta(days=1), time(23)).timestamp()]
+    m = CostMeter(run=_sequence(returns(0, _text(ROW("a", _at(TODAY), 12.0))), raises(OSError("x"))), which=npx,
+                  clock=lambda: clock[0])
+    m.refresh()
+    clock[0] = datetime.combine(TODAY, time(9)).timestamp()
+    m.refresh()
+    with pytest.raises(RuntimeError, match="ccusage failed: OSError"):
+        m.today_total_usd()

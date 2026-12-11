@@ -96,10 +96,11 @@ class CostMeter:
             return None, "ccusage output unreadable"
 
     def refresh(self) -> None:
+        with self._lock:
+            self._attempt = self.clock()
         rows, err = self._fetch()
         now = self.clock()
         with self._lock:
-            self._attempt = now
             self._error = err
             if rows is not None:
                 self._rows, self._updated = rows, now
@@ -137,7 +138,11 @@ class CostMeter:
         return CostSummary(day, orc[0] + wrk[0], orc[1] + wrk[1], orc, wrk, models, error, updated)
 
     def today_total_usd(self) -> float:
-        return self.summary(date.today()).usd
+        today = date.today()
+        s = self.summary(today)
+        if s.error and (s.updated_at is None or date.fromtimestamp(s.updated_at) != today):
+            raise RuntimeError(s.error)
+        return s.usd
 
 
 default = CostMeter()

@@ -74,3 +74,19 @@ def test_build_extra_items():
                    InboxItem("overcap", "", "Over cap: fix-w2 (sonnet)", "do it", 6.0, "w2", "q"),
                    InboxItem("undelivered", "s1", "hi", "Answer in terminal", 7.0),
                    InboxItem("undelivered", "s2", "yo", "Not delivered: session ended", 8.0), cost]
+
+
+def test_stale_marks_background_sessions():
+    from petorch.sessions import HookEvent
+    t = SessionTable()
+    for sid in ("bg", "it"):
+        t.apply_hook(HookEvent("UserPromptSubmit", sid, "x", {}, 1.0))
+    t.apply_agents([{"sessionId": "bg", "kind": "background", "id": "b1"},
+                    {"sessionId": "it", "kind": "interactive", "pid": 5}], 1.0)
+    items = build_inbox_items(t, ApprovalQueue(), 10_000.0)
+    assert {i.session_id: i.background for i in items if i.kind == "stale"} == {"bg": True, "it": False}
+
+
+def test_digest_kind_ranks_last():
+    items = [InboxItem("digest", "", "Good morning", "", 9), InboxItem("finished", "a", "", "", 1)]
+    assert [i.kind for i in order(items)] == ["finished", "digest"]

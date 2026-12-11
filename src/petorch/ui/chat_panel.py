@@ -17,6 +17,7 @@ class ChatPanel(QWidget):
         self.resize(420, 520)
         self.cwd: Path | None = None
         self._in_reply = False
+        self._busy = False
         self._day: date | None = None
         self._enabled = True
         self.badge = QLabel()
@@ -77,6 +78,7 @@ class ChatPanel(QWidget):
             self.log.appendPlainText(f"(error: {error})")
 
     def set_state(self, busy: bool, queued: int) -> None:
+        self._busy = busy
         self.status.setText("" if not busy else f"Thinking… ({queued} queued)" if queued else "Thinking…")
 
     def set_badge(self, model: str, fallback: bool) -> None:
@@ -89,6 +91,8 @@ class ChatPanel(QWidget):
         self.status.setText(reason)
 
     def roll_day(self, day: date) -> None:
+        if self._busy or self._in_reply:
+            return
         if self._day is not None and day != self._day:
             self.log.clear()
         self._day = day

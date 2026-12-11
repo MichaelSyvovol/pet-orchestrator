@@ -34,3 +34,13 @@ def test_dialog_value(app):
 def test_ask_threshold(app, monkeypatch, code, expected):
     monkeypatch.setattr(CostThresholdDialog, "exec", lambda self: (self.spin.setValue(7.25), code)[1])
     assert cost_dialog.ask_threshold() == expected
+
+
+def test_error_passed_through():
+    errs, alerts = [], SimpleNamespace(send_async=lambda *a: pytest.fail("sent"))
+
+    def total():
+        raise RuntimeError("ccusage exit 1")
+    assert not CostWatch(lambda: 1.0, total, alerts, lambda *a: None, on_error=errs.append).check()
+    assert not CostWatch(lambda: None, total, alerts, lambda *a: None, on_error=errs.append).check()
+    assert errs == ["ccusage exit 1"]
