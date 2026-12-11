@@ -1,14 +1,15 @@
 import json
 import logging
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMessageBox
 
-from conftest import post, wait_until
+from conftest import popup_title, post, wait_until
 from fakes import delta, init, result
-from petorch import app as app_mod, costs
+from petorch import app as app_mod, costs, pets
 from petorch.approvals import ApprovalQueue
 from petorch.dispatch import DispatchRequest
 from petorch.orchestrator import TurnResult
@@ -69,31 +70,21 @@ def test_log_file_rotates_in_data_dir(tmp_path):
         handler.close()
 
 
-def test_first_launch_asks_threshold_and_saves(pet_app, app):
-    app.processEvents()
-    assert pet_app.settings.daily_cost_warn_usd == 7.5 and pet_app.chat_panel.send.isEnabled()
-    assert json.loads(pet_app.config_path.read_text("utf-8"))["daily_cost_warn_usd"] == 7.5
-
-
-def test_declined_threshold_disables_chat_until_set(pet_app, app, monkeypatch):
-    monkeypatch.setattr(app_mod, "ask_threshold", lambda parent=None: None)
-    app.processEvents()
-    assert not pet_app.chat_panel.send.isEnabled() and pet_app.chat_panel.status.text() == "Set a daily cost warning first"
-    pet_app.chat_panel.set_state(True, 0); pet_app._sync_chat(force=True)
-    assert pet_app.chat_panel.status.text() == "Set a daily cost warning first"
-    monkeypatch.setattr(app_mod, "ask_threshold", lambda parent=None: 3.0)
-    pet_app.open_chat()
-    assert pet_app.chat_panel.send.isEnabled() and pet_app.settings.daily_cost_warn_usd == 3.0
+def test_chat_enabled_without_cost_setting(pet_app, app):
+    pet_app.settings = replace(pet_app.settings, daily_cost_warn_usd=None)
+    assert not hasattr(app_mod, "NEED_COST") and not hasattr(pet_app, "ask_cost")
+    pet_app.open_chat(); pet_app._sync_chat(force=True); app.processEvents()
+    assert pet_app.chat_panel.send.isEnabled() and "cost" not in pet_app.chat_panel.status.text()
 
 
 def test_dispatch_notice_cancel_and_overcap_flow(pet_app, tmp_path):
     (tmp_path / "work" / "p").mkdir(parents=True)
     r = pet_app.dispatcher.dispatch(DispatchRequest("t", "haiku", str(tmp_path / "work" / "p"), "r"))
-    pet_app.refresh(); assert pet_app.panel.item_count() == 1 and pet_app.bubble.title_text().startswith("Started ")
+    pet_app.refresh(); assert pet_app.panel.item_count() == 1 and pet_app.popup.title_text().startswith("Started ")
     pet_app._cancel(r.id); pet_app.refresh(); assert pet_app.dispatcher.notices() == []
     pet_app.settings = replace(pet_app.settings, worker_cap=0)
     o = pet_app.dispatcher.dispatch(DispatchRequest("t", "haiku", str(tmp_path / "work" / "p"), "r"))
-    pet_app.refresh(); assert pet_app.bubble.has_buttons()
+    pet_app.refresh(); assert pet_app.popup.accept_button() is not None
     pet_app._decide(o.id, "accept"); assert wait_until(lambda: len(pet_app.launched) == 2)
 
 
@@ -136,7 +127,7 @@ def test_telegram_needs_confirmation_and_gets_telegram_token(pet_app, monkeypatc
 
 def test_telegram_inbound_starts_without_asking_after_first_poll(pet_app, monkeypatch):
     monkeypatch.setattr(app_mod.QMessageBox, "question", lambda *a, **k: 1 / 0)
-    pet_app.settings = replace(pet_app.settings, telegram_inbound=True, daily_cost_warn_usd=5.0)
+    pet_app.settings = replace(pet_app.settings, telegram_inbound=True, daily_cost_warn_usd=None)
     pet_app._tg_auto = True
     pet_app._apply_poll([{"sessionId": "t1", "kind": "background", "id": "b1", "name": "orchestrator-tg",
                           "status": "idle"}], None)
@@ -187,7 +178,7 @@ def test_telegram_launch_failure_reenables(pet_app, monkeypatch):
     monkeypatch.setattr(app_mod.QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
     monkeypatch.setattr(app_mod, "tg_launch", lambda model, **kw: False)
     pet_app.tray.tg_action.trigger()
-    assert pet_app.tray.tg_action.isEnabled() and "Could not start the Telegram chat" in pet_app.notice.text()
+    assert pet_app.tray.tg_action.isEnabled() and "Could not start the Telegram chat" in popup_title(pet_app.popup)
 
 
 def test_failed_overcap_decision_notifies_and_reenables(pet_app, app, tmp_path):
@@ -195,11 +186,11 @@ def test_failed_overcap_decision_notifies_and_reenables(pet_app, app, tmp_path):
     pet_app.settings = replace(pet_app.settings, worker_cap=0)
     o = pet_app.dispatcher.dispatch(DispatchRequest("t", "haiku", str(tmp_path / "work" / "p"), "r"))
     pet_app.refresh()
-    assert wait_until(lambda: (app.processEvents(), pet_app.bubble.accept_button().isEnabled())[1])
+    assert wait_until(lambda: (app.processEvents(), pet_app.popup.accept_button().isEnabled())[1])
     pet_app.broker.set_paused(True, "cli")
-    pet_app.bubble.accept_button().click(); assert not pet_app.bubble.accept_button().isEnabled()
-    assert wait_until(lambda: (app.processEvents(), pet_app.notice.isVisible())[1])
-    assert f"Could not accept #{o.id}" in pet_app.notice.text() and pet_app.bubble.accept_button().isEnabled()
+    pet_app.popup.accept_button().click(); assert not pet_app.popup.accept_button().isEnabled()
+    assert wait_until(lambda: (app.processEvents(), f"Could not accept #{o.id}" in popup_title(pet_app.popup))[1])
+    assert pet_app.popup.isVisible() and pet_app.popup.remaining_ms() == -1
     assert pet_app.launched == [] and pet_app.dispatcher.overcaps()
 
 
@@ -223,3 +214,109 @@ def test_cost_warning_in_quiet_mode_only_sets_inbox_item(pet_app, monkeypatch, a
     app.processEvents()
     assert any(i.kind == "cost" for i in pet_app.current_items())
     assert shown == [] and not any("estimated cost" in t for t in pet_app.sent_texts)
+    assert pet_app.popup.current() is None
+
+
+# --- focus-aware popups ---
+
+def _approval(pet_app, sid="s2", command="git push"):
+    pet_app.approvals.create(sid, "Bash", {"command": command})
+    pet_app.refresh()
+
+
+def test_no_popup_while_vscode_focused(pet_app, monkeypatch):
+    monkeypatch.setattr(app_mod, "foreground_exe", lambda: "Code.exe")
+    _approval(pet_app)
+    assert pet_app.popup.current() is None and pet_app.pet.sprite._badge == 1
+
+
+def test_popup_after_leaving_quiet_app(pet_app, monkeypatch):
+    monkeypatch.setattr(app_mod, "foreground_exe", lambda: "Code.exe")
+    _approval(pet_app)
+    monkeypatch.setattr(app_mod, "foreground_exe", lambda: "chrome.exe")
+    pet_app._focus_tick()
+    assert pet_app.popup.current() is not None and pet_app.popup.current().kind == "approval"
+
+
+def test_focus_switch_hides_popup(pet_app, monkeypatch):
+    _approval(pet_app)
+    assert pet_app.popup.current() is not None
+    monkeypatch.setattr(app_mod, "foreground_exe", lambda: "WindowsTerminal.exe")
+    pet_app._focus_tick()
+    assert not pet_app.popup.isVisible()
+    monkeypatch.setattr(app_mod, "foreground_exe", lambda: "chrome.exe")
+    pet_app._focus_tick()
+    assert pet_app.popup.current() is None  # already shown once, not shown again
+
+
+def test_resolved_approval_closes_popup(pet_app):
+    _approval(pet_app)
+    [a] = pet_app.approvals.pending()
+    assert pet_app.popup.current() is not None
+    pet_app.approvals.decide(a.request_id, "accept", by="cli")
+    pet_app.refresh()
+    assert not pet_app.popup.isVisible()
+
+
+def test_badge_counts_needs_you_only(pet_app):
+    for status in ("busy", "idle"):
+        pet_app.table.apply_agents([{"sessionId": "s9", "kind": "interactive", "pid": 9, "status": status}],
+                                   time.time())
+        pet_app.refresh()
+    assert any(i.kind == "finished" for i in pet_app.current_items()) and pet_app.pet.sprite._badge == 0
+    _approval(pet_app)
+    assert pet_app.pet.sprite._badge == 1
+
+
+def test_old_blocked_session_does_not_pop(pet_app):
+    pet_app.table.apply_agents([{"sessionId": "s1", "kind": "interactive", "pid": 1, "state": "blocked"}], 1.0)
+    pet_app.refresh()
+    assert any(i.kind == "blocked" for i in pet_app.current_items())
+    assert pet_app.popup.current() is None and pet_app.pet.sprite._badge == 0 and pet_app.panel.item_count() == 0
+
+
+def test_dismiss_from_panel_hides_item(pet_app):
+    pet_app.table.apply_hook(HookEvent("StopFailure", "s1", "x", {}, time.time()))
+    pet_app.refresh()
+    [item] = [i for i in pet_app.current_items() if i.kind == "failed"]
+    assert pet_app.panel.item_count() == 1 and pet_app.pet.sprite._badge == 1
+    pet_app.panel.dismissed.emit(item)
+    assert pet_app.panel.item_count() == 0 and pet_app.pet.sprite._badge == 0
+    assert pet_app.popup.current() is None
+
+
+def test_cost_warning_is_one_update_popup_not_tray_message(pet_app, monkeypatch):
+    shown = []
+    monkeypatch.setattr(pet_app.tray, "showMessage", lambda *a: shown.append(a))
+    pet_app._cost_warned(12.0, 7.5)
+    assert shown == [] and pet_app.popup.current().kind == "cost"
+    pet_app.popup.hide_now(); pet_app.refresh()
+    assert pet_app.popup.current() is None and pet_app.pet.sprite._badge == 0
+
+
+def test_error_messages_are_sticky(pet_app, monkeypatch):
+    monkeypatch.setattr(app_mod.QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    monkeypatch.setattr(app_mod, "tg_launch", lambda model, **kw: False)
+    pet_app.tray.tg_action.trigger()
+    assert pet_app.popup.isVisible() and pet_app.popup.remaining_ms() == -1
+    pet_app._paw_choice("dictate")
+    assert popup_title(pet_app.popup) == "Voice typing opened" and pet_app.popup.remaining_ms() > 0
+
+
+def test_pet_menu_lists_bundled_pets_and_saves_choice(pet_app, monkeypatch, tmp_path, fixtures):
+    root, meta = tmp_path / "pets", json.loads((fixtures / "pet_request.json").read_text("utf-8"))
+    for pid, name in (("robot", "Robot Buddy"), ("fox", None)):
+        (root / pid).mkdir(parents=True)
+        (root / pid / "pet_request.json").write_text(json.dumps({**meta, **({"display_name": name} if name else {})}), "utf-8")
+        (root / pid / "spritesheet-extended.png").write_bytes(b"")
+    monkeypatch.setattr(pets, "PETS_DIR", root)
+    pet_app._refresh_pet_menu()
+    acts = {a.text(): a for a in pet_app.tray.pet_menu.actions()}
+    assert list(acts) == ["fox", "Robot Buddy", "Custom (config)"] and acts["Custom (config)"].isChecked()
+    acts["Robot Buddy"].trigger()
+    saved = json.loads(pet_app.config_path.read_text("utf-8"))
+    assert saved["pet_meta"] == str(root / "robot" / "pet_request.json")
+    assert saved["pet_sheet"] == str(root / "robot" / "spritesheet-extended.png")
+    assert saved["extra_meta"] is None and saved["extra_sheet"] is None
+    acts = {a.text(): a for a in pet_app.tray.pet_menu.actions()}
+    assert acts["Robot Buddy"].isChecked() and not acts["Custom (config)"].isChecked()

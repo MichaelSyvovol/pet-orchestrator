@@ -1,5 +1,7 @@
 import logging
+import json
 import logging.handlers
+import re
 import sys
 import threading
 import time
@@ -11,7 +13,7 @@ from PySide6.QtCore import QObject, QPoint, QSignalBlocker, QTimer, Qt, Signal
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
-from petorch import autostart, costs, focus, tg_launcher, voice
+from petorch import autostart, costs, focus, pets, tg_launcher, voice
 from petorch.alerts import Alerts, telegram_sender
 from petorch.approvals import ApprovalQueue
 from petorch.atlas import AnimationSet, AtlasError, load_atlas
@@ -22,10 +24,12 @@ from petorch.costwarn import CostWatch
 from petorch.dispatch import Dispatcher, git_toplevel, run_launch, run_stop
 from petorch.digest import POLL_MS, DigestTrigger, build_digest, idle_seconds, last_digest_date
 from petorch.eyes import LOOK_FOR_S, LOOK_PERIOD_S, eye_angle, target_session
+from petorch.focus import foreground_exe, is_quiet_app
 from petorch.history import History
 from petorch.hotkey import register_hotkey
 from petorch.inbox import InboxItem, build_extra_items
 from petorch.msgqueue import MessageQueue
+from petorch.notify import Dismissals, PopupQueue, split, timeout_s
 from petorch.orchestrator import DIGEST_PLACEHOLDER, ChatSession, TurnResult, inbox_lines, popen_runner
 from petorch.reactions import (CELEBRATE_S, PAW_S, WAVE_S, CelebrateDetector, Transient, needs_confetti,
                                pick_state)
@@ -33,28 +37,26 @@ from petorch.sessions import AgentsError, HookEvent, SessionTable, read_agents
 from petorch.stale import STATUS_QUESTION, StaleAlerts, stale_text
 from petorch.state import aggregate
 from petorch.tracker import ACTIVE, InboxTracker
-from petorch.ui.bubble import Bubble
+from petorch.ui import theme
 from petorch.ui.chat_panel import ChatPanel
 from petorch.ui.confetti import Confetti
-from petorch.ui.cost_dialog import ask_threshold
 from petorch.ui.cost_window import CostWindow
 from petorch.ui.drop import DropFilter, DropRefused, drop_cwd
 from petorch.ui.history_window import HistoryWindow
 from petorch.ui.inbox_panel import InboxPanel
-from petorch.ui.notice import Notice
 from petorch.ui.paw_menu import PawMenus, PawWatcher
 from petorch.ui.pet_window import PetWindow
+from petorch.ui.popup import SpeechBubble
 from petorch.ui.sprite import SpriteView
 from petorch.ui.tray import Tray
 from petorch.voice import HINT
 
 log = logging.getLogger(__name__)
 TOKEN_MISMATCH = "hook token mismatch — re-run python -m petorch.hook_settings"
-QUIET_KINDS = ("approval", "overcap")
+DECIDABLE = ("approval", "overcap")
 MINIMIZED_XY = -32000
 ORCH_NAMES = ("orchestrator", "orchestrator-tg")
 COST_REFRESH_MS = 300_000
-NEED_COST = "Set a daily cost warning first"
 NO_BROKER = "Chat is off: the pet's broker did not start"
 TG_START_S = 120
 DIGEST_FALLBACK_MS = NPX_TIMEOUT_S * 1000
@@ -154,12 +156,10 @@ class PetApp:
         self.cost_item: InboxItem | None = None
         self._cost_day: date | None = None
         self._cost_checking = False
-        self._asking_cost = False
         self.digest_item: InboxItem | None = None
         self._digest_day: date | None = None
         self._digest_text = DIGEST_PLACEHOLDER
         self._pump_lock = threading.Lock()
-        self._need_cost = False
         self._chat_shown = (False, 0)
         self._tg_auto = s.telegram_inbound
         self._tg_asking = False
@@ -180,19 +180,21 @@ class PetApp:
         self.drop_filter.dropped.connect(self._dropped)
         self.cost_window = CostWindow()
         self.history_window: HistoryWindow | None = None
-        self.bubble = Bubble()
-        self.bubble.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-                                   | Qt.WindowDoesNotAcceptFocus)
+        self.popup, self.queue, self.dismissals = SpeechBubble(), PopupQueue(), Dismissals()
+        self._quiet_app = False
         self.panel = InboxPanel()
-        for w in (self.bubble, self.panel):
-            w.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.panel.setAttribute(Qt.WA_ShowWithoutActivating)
         self.panel.setWindowTitle("Pet Orchestrator")
-        self.notice, self.confetti = Notice(), Confetti()
-        for w in (self.bubble, self.panel):
+        self.confetti = Confetti()
+        for w in (self.popup, self.panel):
             w.decided.connect(self._decide)
             w.open_session.connect(self._open_session)
             w.cancelled.connect(self._cancel)
             w.check_status.connect(self._check_status)
+        self.popup.more_clicked.connect(self.open_inbox)
+        self.popup.closed.connect(self.refresh)
+        self.panel.dismissed.connect(self._dismiss)
+        self.panel.stop_session.connect(self._stop_session)
 
         self.tray = Tray()
         self.tray.show_action.triggered.connect(self.pet.show)
@@ -207,6 +209,8 @@ class PetApp:
         self.tray.autostart_action.toggled.connect(self._toggle_autostart)
         self.tray.pause_action.toggled.connect(self._set_paused)
         self.tray.tg_action.triggered.connect(self._ask_telegram)
+        self.tray.pet_chosen.connect(self._choose_pet)
+        self._refresh_pet_menu()
         self.tray.show()
         self.errors.extend(atlas_errors)
 
@@ -248,8 +252,6 @@ class PetApp:
         self.chat_panel.set_badge(s.orchestrator_model, False)
         self.chat_panel.submitted.connect(self._chat_submit)
         self._sync_chat(force=True)
-        if s.daily_cost_warn_usd is None:
-            QTimer.singleShot(0, self.ask_cost)
         if not register_hotkey(s.hotkey, self.open_chat):
             self.errors.append(f"hotkey {s.hotkey} not registered")
         self.tray.set_error("; ".join(self.errors) or None)
@@ -260,7 +262,7 @@ class PetApp:
         self.timer.start()
         self.digest = DigestTrigger(idle_seconds, last_date=last_digest_date(self.history, date.today()))
         self.eye_timer = QTimer(interval=1000)
-        self.eye_timer.timeout.connect(self._look)
+        self.eye_timer.timeout.connect(self._tick)
         self.eye_timer.start()
         self.digest_timer = QTimer(interval=POLL_MS)
         self.digest_timer.timeout.connect(self._digest_tick)
@@ -302,7 +304,7 @@ class PetApp:
         self._polling = False
         if error is None:
             self.table.apply_agents(entries, time.time(), {a.session_id for a in self.approvals.pending()})
-            if self._tg_auto and self.settings.daily_cost_warn_usd is not None:
+            if self._tg_auto:
                 self._tg_auto = False
                 if self.settings.telegram_inbound and not tg_launcher.is_running(self.table.sessions()):
                     self._launch_telegram()
@@ -310,13 +312,9 @@ class PetApp:
             self.table.apply_error(error)
         self.refresh()
 
-    def _place_bubble(self) -> None:
-        if self.bubble.isVisible():
-            self.bubble.adjustSize()
-            self.bubble.move(self.pet.x(), max(0, self.pet.y() - self.bubble.height()))
-
     def _relocated(self) -> None:
-        self._place_bubble()
+        if self.popup.isVisible():
+            self.popup._place(*self._anchor())  # follow the pet; show_item would restart the timeout
         if self.pet._prev_state is not None:
             self._look()
 
@@ -372,8 +370,6 @@ class PetApp:
         title, detail = f"Cost passed ${threshold:.2f}", f"Today's estimate ${total:.2f} (list price)"
         self._cost_day = date.today()
         self.cost_item = InboxItem("cost", "", title, detail, time.time())
-        if not self.quiet:
-            self.tray.showMessage("Pet Orchestrator", f"{title}\n{detail}")
         self.refresh()
 
     def _cost_failed(self, error: str) -> None:
@@ -391,28 +387,12 @@ class PetApp:
         if force or state != self._chat_shown:
             self._chat_shown = state
             self.chat_panel.set_state(*state)
-        reason = NO_BROKER if self.broker is None else NEED_COST if self._need_cost else None
+        reason = NO_BROKER if self.broker is None else None
         if reason:
             self.chat_panel.set_enabled(False, reason)
 
-    def ask_cost(self) -> None:
-        if self._down or self._asking_cost or self.settings.daily_cost_warn_usd is not None:
-            return
-        self._asking_cost = True
-        try:
-            v = ask_threshold()
-        finally:
-            self._asking_cost = False
-        self._need_cost = v is None
-        if v is not None:
-            save_setting(self.config_path, "daily_cost_warn_usd", v)
-            self.settings = replace(self.settings, daily_cost_warn_usd=v)
-            self.chat_panel.set_enabled(True)
-        self._sync_chat(force=True)
-
     def open_chat(self) -> None:
         self.pet.show()
-        self.ask_cost()
         self.chat_panel.open()
 
     def _chat_submit(self, text: str) -> None:
@@ -443,7 +423,6 @@ class PetApp:
         self._tg_asking = True
         self.tray.set_telegram(False, starting=True)
         try:
-            self.ask_cost()
             if QMessageBox.question(None, "Pet Orchestrator", tg_launcher.TAKEOVER_WARNING) == QMessageBox.Yes:
                 self._launch_telegram()
         finally:
@@ -451,12 +430,9 @@ class PetApp:
         self.refresh()
 
     def _launch_telegram(self) -> None:
-        if self.settings.daily_cost_warn_usd is None:
+        if self.broker is None or not tg_launch(self.settings.orchestrator_model, token=self.broker.telegram_token):
             self._tg_since = None
-            self._show_notice([NEED_COST])
-        elif self.broker is None or not tg_launch(self.settings.orchestrator_model, token=self.broker.telegram_token):
-            self._tg_since = None
-            self._show_notice(["Could not start the Telegram chat"])
+            self._show_message(["Could not start the Telegram chat"], sticky=True)
         else:
             self._tg_since = time.monotonic()
 
@@ -503,6 +479,15 @@ class PetApp:
             self._angle = angle
             self.pet.sprite.look_at(angle)
 
+    def _tick(self) -> None:
+        self._look()
+        self._focus_tick()
+
+    def _focus_tick(self) -> None:
+        """Leaving or entering a quiet app changes what may pop, without waiting for the next poll."""
+        if is_quiet_app(foreground_exe(), self.settings.quiet_apps) != self._quiet_app:
+            self.refresh()
+
     def _digest_tick(self) -> None:
         if self._pruned_on != date.today():
             self._pruned_on = date.today()
@@ -547,19 +532,21 @@ class PetApp:
             self.digest_item = InboxItem("digest", "", lines[0], "\n".join(lines[1:]), time.time())
         else:
             self.transient.show("waving", WAVE_S)
-            self._show_notice(lines)
+            self._show_message(lines)
             self._refresh_after(WAVE_S)
         self.refresh()
         self._alert("digest", "\n".join(lines))
 
-    def _show_notice(self, lines: list[str]) -> None:
-        anchor = self.pet.frameGeometry()
-        self.notice.show_lines(lines, anchor)
-        area = self.pet.screen().availableGeometry()
-        g = self.notice.frameGeometry()
-        y = g.y() if g.bottom() <= area.bottom() else anchor.top() - g.height()
-        self.notice.move(min(max(g.x(), area.left()), area.right() + 1 - g.width()),
-                         min(max(y, area.top()), area.bottom() + 1 - g.height()))
+    def _anchor(self):
+        return self.pet.frameGeometry(), self.pet.screen().availableGeometry()
+
+    def _show_message(self, lines: list[str], sticky: bool = False) -> None:
+        cur = self.popup.current()
+        if cur is not None and cur.kind in DECIDABLE and not sticky:
+            return  # an unanswered approval keeps the bubble; the message is not worth hiding it
+        if len(lines) == 1 and len(lines[0]) > 40 and (m := re.search(r"[:;.] ", lines[0])):
+            lines = [lines[0][:m.start()], lines[0][m.end():]]
+        self.popup.show_message(lines, sticky, *self._anchor())
 
     def refresh(self) -> None:
         if self._down:
@@ -593,11 +580,12 @@ class PetApp:
             if state != self.pet.sprite.state:
                 self.pet.sprite.set_state(state)
                 self._look()
-        self.pet.set_badge(len(items))
-        self.bubble.show_items([i for i in items if i.kind in QUIET_KINDS] if self.quiet else items)
-        self._place_bubble()
-        self.panel.set_items(items)
+        st = self.settings
+        needs, updates = split(self.dismissals.visible(items), now, st.blocked_quiet_hours)
+        self.pet.set_badge(len(needs))
+        self.panel.set_items(needs + updates, now, st.blocked_quiet_hours)
         self.panel.set_sessions(sessions)
+        self._pop(needs + updates)
         for item in self.stale_alerts.new(items):
             self._alert("stale", stale_text(item, self.settings.stale_minutes))
         paused = self._paused()
@@ -616,6 +604,60 @@ class PetApp:
         if self.broker and self.broker.forbidden:
             err.append(TOKEN_MISMATCH)
         self.tray.set_error("; ".join(err) or None)
+
+    def _pop(self, shown: list[InboxItem]) -> None:
+        self._quiet_app = is_quiet_app(foreground_exe(), self.settings.quiet_apps)
+        cur = self.popup.current()
+        if self.popup.isVisible() and (self._quiet_app or (cur is not None and not self.queue.is_live(cur, shown))):
+            self.popup.hide_now()
+            cur = None
+        if self.popup.isVisible() and cur is None:
+            return  # a message is up; popup.closed refreshes and the next item follows
+        item, more = self.queue.next(shown, self._quiet_app, self.quiet, cur)
+        if item is not None:
+            self.popup.show_item(item, more, timeout_s(item), *self._anchor())
+            self.queue.mark_shown(item)
+
+    def _dismiss(self, item: InboxItem) -> None:
+        self.dismissals.dismiss(item)
+        self.refresh()
+
+    def _stop_session(self, bg_id: str) -> None:
+        name = next((x.name for x in self.table.sessions() if x.bg_id == bg_id and x.name), bg_id)
+        self._stop_async(bg_id)
+        self._show_message([f"Stopping {name}…"])
+
+    def _pet_id(self) -> str | None:
+        meta = Path(self.settings.pet_meta)
+        return meta.parent.name if meta.parent.parent == pets.PETS_DIR else None
+
+    @staticmethod
+    def _pet_name(pet_id: str) -> str:
+        try:
+            name = json.loads(pets.paths(pet_id)[0].read_text("utf-8")).get("display_name")
+        except (OSError, ValueError, AttributeError):
+            name = None
+        return name if isinstance(name, str) and name else pet_id
+
+    def _refresh_pet_menu(self) -> None:
+        self.tray.set_pets([(p, self._pet_name(p)) for p in pets.bundled()], self._pet_id())
+
+    def _choose_pet(self, pet_id: str) -> None:
+        meta, sheet, extra_meta, extra_sheet = pets.paths(pet_id)
+        new = replace(self.settings, pet_meta=meta, pet_sheet=sheet, extra_meta=extra_meta, extra_sheet=extra_sheet)
+        animations, errors = load_animations(new)
+        if animations is None or errors:
+            self._show_message([f"Could not load {self._pet_name(pet_id)}", "; ".join(errors)], sticky=True)
+            self._refresh_pet_menu()
+            return
+        for key, value in (("pet_meta", meta), ("pet_sheet", sheet), ("extra_meta", extra_meta),
+                           ("extra_sheet", extra_sheet)):
+            save_setting(self.config_path, key, None if value is None else str(value))
+        self.settings, self.animations = new, animations
+        self.pet.sprite.set_animations(animations)
+        self.pet.adjustSize()
+        self._refresh_pet_menu()
+        self.refresh()
 
     def open_inbox(self) -> None:
         self.pet.show()
@@ -664,7 +706,7 @@ class PetApp:
         if error:
             with QSignalBlocker(self.tray.autostart_action):
                 self.tray.autostart_action.setChecked(not on)
-            self._show_notice([f"Start with Windows failed: {error}"])
+            self._show_message([f"Start with Windows failed: {error}"], sticky=True)
 
     def _paw(self, side: str) -> None:
         self.transient.show(f"raise-{side}-paw", PAW_S)
@@ -687,22 +729,22 @@ class PetApp:
             self.open_chat()
         elif name == "dictate":
             voice.dictate(self.chat_panel, send=dictate_send, on_fail=self._voice_failed)
-            self._show_notice([HINT])
+            self._show_message([HINT])
         elif name == "pause":
             if self.broker is None:
-                self._show_notice([NO_PAUSE])
+                self._show_message([NO_PAUSE], sticky=True)
             else:
                 self._set_paused(not self.broker.paused)
 
     def _voice_failed(self) -> None:
         if not self._down:
-            self._show_notice([NO_VOICE])
+            self._show_message([NO_VOICE], sticky=True)
 
     def _dropped(self, path: Path) -> None:
         try:
             cwd = drop_cwd(path)
         except DropRefused as e:
-            self._show_notice([f"Can't use {path.name or path}: {e}"])
+            self._show_message([f"Can't use {path.name or path}: {e}"], sticky=True)
             return
         self.chat_panel.open(draft="", cwd=cwd)
 
@@ -712,7 +754,7 @@ class PetApp:
             return
         self._status_asked.add((sid, item.created_at))
         self.messages.enqueue(sid, STATUS_QUESTION, by="pet")
-        self._show_notice([STATUS_QUEUED])
+        self._show_message([STATUS_QUEUED])
         self.refresh()
 
     def _decide(self, request_id: str, decision: str) -> None:
@@ -730,8 +772,7 @@ class PetApp:
     def _undecided(self, request_id: str, decision: str) -> None:
         if self._down:
             return
-        self._show_notice([f"Could not {decision} #{request_id}: paused or already answered"])
-        self.bubble.rebuild()
+        self._show_message([f"Could not {decision} #{request_id}: paused or already answered"], sticky=True)
         self.panel.rebuild()
         self.refresh()
 
@@ -772,8 +813,8 @@ class PetApp:
         if self.broker:
             self.broker.stop()
         self.tray.hide()
-        for w in (self.notice, self.confetti, self.cost_window, self.history_window, self.paw_menu, self.chat_panel,
-                  self.bubble, self.panel, self.pet):
+        for w in (self.confetti, self.cost_window, self.history_window, self.paw_menu, self.chat_panel,
+                  self.popup, self.panel, self.pet):
             if w is not None:
                 w.hide()
 
@@ -794,6 +835,7 @@ def main() -> int:
     setup_logging(app_dirs().data_dir)
     qapp = QApplication(sys.argv)
     qapp.setQuitOnLastWindowClosed(False)
+    theme.apply(qapp)
     pet = PetApp(qapp)
     code = qapp.exec()
     pet.shutdown()

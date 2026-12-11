@@ -7,7 +7,6 @@ from petorch.config import save_window_pos
 from petorch.inbox import InboxItem
 from petorch.sessions import HookEvent, SessionTable
 from petorch.tracker import InboxTracker
-from petorch.ui.bubble import Bubble
 from petorch.ui.inbox_panel import InboxPanel
 
 
@@ -54,12 +53,8 @@ def test_window_pos_creates_missing_file(tmp_path):
     assert save_window_pos(p, (5, 6)) and json.loads(p.read_text("utf-8")) == {"window_pos": [5, 6]}
 
 
-def test_same_items_keep_the_view(app):
+def test_same_items_keep_the_rows(app):
     item = InboxItem("approval", "s", "git push", "d", 100.0, "r1")
-    b = Bubble(clock=lambda: 110.0)
-    b.show_items([item]); v = b._view
-    b.show_items([item]); assert b._view is v
-    b.show_items([replace(item, title="other")]); assert b._view is not v
     p = InboxPanel(clock=lambda: 110.0)
     p.set_items([item]); rows = list(p._item_rows)
     p.set_items([item]); assert p._item_rows == rows

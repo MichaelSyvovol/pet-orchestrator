@@ -2,7 +2,6 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtTest import QTest
 
 from petorch.ui.confetti import COLORS, Confetti, pieces
-from petorch.ui.notice import Notice
 
 
 def test_pieces_deterministic_and_falling():
@@ -19,18 +18,3 @@ def test_confetti_click_through_and_hides(app):
     assert c.testAttribute(Qt.WA_TransparentForMouseEvents)
     QTest.qWait(300)
     assert not c.isVisible()
-
-
-def test_notice_lines_and_timeout(app):
-    n = Notice()
-    n.show_lines(["Good morning", "Stuck: nothing"], QRect(0, 0, 96, 104), ms=100)
-    assert n.isVisible() and n.text() == "Good morning\nStuck: nothing" and n.y() >= 104
-    QTest.qWait(300)
-    assert not n.isVisible()
-
-
-def test_notice_click_hides(app):
-    n = Notice()
-    n.show_lines(["x"], QRect(0, 0, 10, 10))
-    QTest.mouseClick(n, Qt.LeftButton)
-    assert not n.isVisible()

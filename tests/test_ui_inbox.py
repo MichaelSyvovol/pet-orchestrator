@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
 
 from petorch.inbox import InboxItem
 from petorch.sessions import Session
-from petorch.ui.bubble import Bubble, ItemView, age_text
+from petorch.ui.cards import age_text
 from petorch.ui.inbox_panel import InboxPanel
 
 
@@ -346,92 +346,5 @@ def test_focus_and_scroll_survive_inbox_refresh(app):
         p.hide()
 
 
-# --- Bubble (ui/bubble.py goes away in task 6; its tests go with it) ---
-
-def test_bubble_shows_top_and_count(app):
-    b = Bubble(); b.show_items([InboxItem("finished", "a", "done", "", 5), InboxItem("approval", "b", "wants: git push", "", 1, "r1")])
-    assert b.title_text() == "wants: git push" and b.more_text() == "+1 more" and b.has_buttons()
-
-
-def test_bubble_accept_and_skip_emit_once(app):
-    b = Bubble(guard_ms=0); b.show_items([InboxItem("approval", "b", "t", "", 1, "r1")])
-    seen = []; b.decided.connect(lambda rid, d: seen.append((rid, d)))
-    btn = b.accept_button(); btn.click(); btn.click(); b.skip_button().click()
-    assert seen == [("r1", "accept")]
-
-
-def test_no_buttons_for_finished_or_missing_request_id(app):
-    b = Bubble(); b.show_items([InboxItem("finished", "a", "done", "", 5)]); assert not b.has_buttons()
-    b.show_items([InboxItem("approval", "b", "t", "", 1, None)]); assert not b.has_buttons()
-
-
-def test_bubble_detail_cut(app):
-    b = Bubble(); b.show_items([InboxItem("failed", "a", "t", "x" * 300, 1)])
-    assert len(b.detail_text().replace("\u200b", "")) == 121
-
-
-def test_bubble_empty_hides(app):
-    b = Bubble(); b.show_items([InboxItem("failed", "a", "t", "", 1)]); b.show()
-    b.show_items([]); assert b.isHidden()
-
-
-def test_age_text_with_clock(app):
+def test_age_text(app):
     assert [age_text(x) for x in (0, 5, 59, 60, 180, 7200)] == ["<1m", "<1m", "<1m", "1m", "3m", "2h"]
-    b = Bubble(clock=lambda: 100.0); b.show_items([InboxItem("failed", "a", "t", "", 40.0)])
-    assert "1m" in [l.text() for l in b.findChildren(QLabel)]
-
-
-def test_html_literal_in_bubble_title_and_click_opens(app):
-    b = Bubble(); b.show_items([InboxItem("failed", "s9", "<b>x</b>", "", 1)])
-    seen = []; b.open_session.connect(seen.append); b.click_body()
-    assert b.title_text() == "<b>x</b>" and seen == ["s9"]
-
-
-def test_new_approval_does_not_replace_pinned_bubble(app):
-    a = InboxItem("approval", "s1", "rm -rf build", "", 10.0, "r1")
-    b = Bubble(clock=lambda: 100.0, guard_ms=0); b.show_items([a]); v = b._view
-    b.show_items([a, InboxItem("approval", "s2", "git push", "", 5.0, "r2")])
-    assert b._view is v and b.title_text() == "rm -rf build" and b.more_text() == "+1 more"
-    b.show_items([InboxItem("approval", "s2", "git push", "", 5.0, "r2")])
-    assert b.title_text() == "git push"
-
-
-def test_bubble_buttons_held_and_never_take_focus(app):
-    b = Bubble(clock=lambda: 100.0); b.show_items([InboxItem("approval", "s1", "t", "", 1.0, "r1")])
-    assert not b.accept_button().isEnabled() and b.accept_button().focusPolicy() == Qt.NoFocus
-    assert _wait_for(lambda: b.accept_button().isEnabled(), 5000)
-
-
-def test_open_button_for_non_approval_items(app):
-    b = Bubble(guard_ms=0); b.show_items([InboxItem("blocked", "s7", "n", "Needs input in terminal", 1.0)])
-    seen = []; b.open_session.connect(seen.append); b.open_button().click()
-    assert seen == ["s7"] and not b.has_buttons()
-    b.show_items([InboxItem("approval", "s8", "t", "", 1.0, "r1")])
-    assert b.open_button() is None
-
-
-def test_item_view_buttons_per_kind_and_cancel_held(app):
-    assert ItemView(InboxItem("overcap", "", "t", "d", 0, "w1")).accept is not None
-    assert ItemView(InboxItem("cost", "", "t", "d", 0)).open is None
-    v = ItemView(InboxItem("dispatched", "", "t", "d", 0, "w1")); got = []; v.cancelled.connect(got.append)
-    v.hold_buttons(10_000); v.cancel.click(); assert got == [] and not v.cancel.isEnabled()
-    v._release(); v.cancel.click(); v.cancel.click(); assert got == ["w1"] and not v.cancel.isEnabled()
-    b = Bubble(); b.show_items([InboxItem("dispatched", "", "t", "", 1.0, "w2")]); assert not b._view.cancel.isEnabled()
-
-
-def test_bubble_pins_overcap_and_forwards_cancel_and_check(app):
-    b, got = Bubble(guard_ms=0), []
-    b.cancelled.connect(got.append); b.check_status.connect(got.append)
-    b.show_items([InboxItem("dispatched", "", "t", "", 1.0, "w1")]); b._view.cancel.click()
-    b.show_items([InboxItem("stale", "s1", "alpha", "busy", 1.0, background=True)]); b._view.check.click()
-    b.show_items([InboxItem("overcap", "", "late", "", 9.0, "w3")])
-    b.show_items([InboxItem("overcap", "", "early", "", 1.0, "w4"), InboxItem("overcap", "", "late", "", 9.0, "w3")])
-    assert got == ["w1", "s1"] and b.title_text() == "late"
-    assert ItemView(InboxItem("stale", "s1", "alpha", "busy", 1.0)).check is None
-
-
-def test_bubble_long_title_tooltip_is_plain_text(app):
-    title = "<b>git push</b> <i>--force</i> " + "x" * 130
-    v = ItemView(InboxItem("approval", "s", title, "", 1.0, "r1"))
-    doc = QTextDocument(); doc.setHtml(v.title.toolTip())
-    assert doc.toPlainText() == title

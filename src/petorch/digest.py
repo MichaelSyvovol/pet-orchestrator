@@ -5,6 +5,7 @@ from pathlib import PureWindowsPath
 
 from .history import History
 from .inbox import InboxItem
+from .notify import display_path
 
 DIGEST_HOUR = 5
 IDLE_GAP_S = 900
@@ -67,7 +68,7 @@ def build_digest(rows: list[dict], stuck: list[InboxItem], yesterday_usd: float 
         finished = f"Finished: {len(names)} session{'s' if len(names) != 1 else ''} ({', '.join(shown)})"
     else:
         finished = "Finished: nothing since yesterday"
-    parts = [f"{i.folder or i.title}: {i.kind}" for i in stuck if i.kind in STUCK_KINDS]
+    parts = [f"{display_path(i.folder) or i.title}: {i.kind}" for i in stuck if i.kind in STUCK_KINDS]
     stuck_line = f"Stuck: {len(parts)} ({', '.join(parts)})" if parts else "Stuck: nothing"
     cost = f"${yesterday_usd:.2f} (estimate)" if yesterday_usd is not None else "cost not available"
     return [finished, stuck_line, f"Yesterday: {cost}"]
