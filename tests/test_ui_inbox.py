@@ -5,7 +5,7 @@ import time
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel
 
-from petorch.ui.bubble import Bubble, age_text
+from petorch.ui.bubble import Bubble, ItemView, age_text
 from petorch.ui.inbox_panel import InboxPanel
 
 
@@ -155,13 +155,14 @@ def test_decided_row_stays_disabled_after_hold(app):
 
 
 def test_long_command_fully_visible(app):
+    from PySide6.QtGui import Qt
     cmd = " ".join(f"arg{i}" for i in range(60))
     assert len(cmd) > 300
     item = InboxItem("approval", "s1", cmd, "", 1.0, "r1")
     p = InboxPanel(guard_ms=0); p.set_items([item])
     assert p.row_text(0) == cmd and p._item_rows[0].title.wordWrap()
     b = Bubble(guard_ms=0); b.show_items([item])
-    assert b.title_text() == cmd[:120] + "…" and b._view.title.toolTip() == cmd
+    assert b.title_text() == cmd[:120] + "…" and b._view.title.toolTip() == Qt.convertFromPlainText(cmd)
 
 
 def test_open_button_for_non_approval_items(app):
@@ -215,3 +216,62 @@ def test_item_buttons_never_take_focus(app):
                                              InboxItem("failed", "s2", "f", "", 2.0)])
     buttons = [b.accept_button(), b.skip_button(), p.accept_button(0), p.skip_button(0), p._item_rows[1].open]
     assert all(x.focusPolicy() == Qt.NoFocus for x in buttons)
+
+
+def test_item_buttons_per_kind(app):
+    from petorch.ui.bubble import ItemView
+    assert ItemView(InboxItem("overcap", "", "t", "d", 0, "w1")).accept is not None
+    v = ItemView(InboxItem("dispatched", "", "t", "d", 0, "w1")); got = []; v.cancelled.connect(got.append)
+    v.cancel.click(); assert got == ["w1"] and v.accept is None
+    assert ItemView(InboxItem("cost", "", "t", "d", 0)).open is None
+
+
+def test_bubble_and_panel_forward_cancel_and_pin_overcap(app):
+    b, p, got = Bubble(guard_ms=0), InboxPanel(guard_ms=0), []
+    b.cancelled.connect(got.append); p.cancelled.connect(got.append)
+    b.show_items([InboxItem("dispatched", "", "t", "", 1.0, "w1")]); b._view.cancel.click()
+    p.set_items([InboxItem("dispatched", "", "t", "", 1.0, "w2")]); p._item_rows[0].cancel.click()
+    b.show_items([InboxItem("overcap", "", "late", "", 9.0, "w3")])
+    b.show_items([InboxItem("overcap", "", "early", "", 1.0, "w4"), InboxItem("overcap", "", "late", "", 9.0, "w3")])
+    assert got == ["w1", "w2"] and b.title_text() == "late"
+
+
+def test_cancel_is_held_and_one_shot(app):
+    from petorch.ui.bubble import ItemView
+    v = ItemView(InboxItem("dispatched", "", "t", "d", 0, "w1")); got = []; v.cancelled.connect(got.append)
+    v.hold_buttons(10_000); v.cancel.click(); assert got == [] and not v.cancel.isEnabled()
+    v._release(); v.cancel.click(); v.cancel.click(); assert got == ["w1"] and not v.cancel.isEnabled()
+    b = Bubble(); b.show_items([InboxItem("dispatched", "", "t", "", 1.0, "w2")]); assert not b._view.cancel.isEnabled()
+
+
+def test_stale_item_check_status(app):
+    got = []
+    v = ItemView(InboxItem("stale", "s1", "alpha", "busy for over 15 min", 1.0, background=True))
+    v.check_status.connect(got.append)
+    v.check.click()
+    assert got == ["s1"] and not v.check.isEnabled()
+    assert ItemView(InboxItem("approval", "s2", "ls", "d", 1.0, "r1")).check is None
+
+
+def test_bubble_and_panel_forward_check_status(app):
+    from PySide6.QtCore import Qt
+    stale = InboxItem("stale", "s1", "alpha", "busy for over 15 min", 1.0, background=True)
+    b, p, got = Bubble(guard_ms=0), InboxPanel(guard_ms=0), []
+    b.check_status.connect(got.append); p.check_status.connect(got.append)
+    b.show_items([stale]); b._view.check.click()
+    p.set_items([stale]); p._item_rows[0].check.click()
+    assert got == ["s1", "s1"] and b._view.open is not None and b._view.check.focusPolicy() == Qt.NoFocus
+    assert b._view.check.text() == "Check status"
+
+
+def test_long_title_tooltip_is_plain_text(app):
+    from PySide6.QtGui import QTextDocument
+    title = "<b>git push</b> <i>--force</i> " + "x" * 130
+    v = ItemView(InboxItem("approval", "s", title, "", 1.0, "r1"))
+    doc = QTextDocument(); doc.setHtml(v.title.toolTip())
+    assert doc.toPlainText() == title
+
+
+def test_check_status_only_for_background_stale(app):
+    assert ItemView(InboxItem("stale", "s1", "alpha", "busy", 1.0)).check is None
+    assert ItemView(InboxItem("stale", "s1", "alpha", "busy", 1.0, background=True)).check is not None

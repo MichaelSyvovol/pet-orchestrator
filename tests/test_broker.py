@@ -1,11 +1,15 @@
+import re
 import threading
 import time
+import urllib.error
 
 import pytest
 
 from conftest import TOKEN, get, post, post_raw, start_permission_request_in_thread, wait_until
+from petorch import petctl
 from petorch.approvals import ApprovalQueue
 from petorch.broker import Broker
+from petorch.dispatch import BLOCKED, DEVICE, PAUSED
 from petorch.history import History
 from petorch.sessions import HookEvent, SessionTable
 
@@ -104,10 +108,10 @@ def test_history_has_no_tool_input_and_records_decision(broker, tmp_path):
     wait = start_permission_request_in_thread(broker, "s1", "echo SECRETCMD")
     wait_until(lambda: broker.approvals.pending())
     [a] = broker.approvals.pending()
-    post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, "decision": "skip", "by": "telegram"})
+    post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, "decision": "skip", "by": "cli"})
     assert wait().json()["hookSpecificOutput"]["decision"]["behavior"] == "deny"
     text = "".join(p.read_text("utf-8") for p in tmp_path.glob("history-*.jsonl"))
-    assert "SECRETCMD" not in text and a.request_id in text and "telegram" in text and "skip" in text
+    assert "SECRETCMD" not in text and a.request_id in text and '"decided_by": "cli"' in text and "skip" in text
 
 
 def test_api_pending_and_sessions(broker):
@@ -159,7 +163,7 @@ def test_decide_validates_by_and_decision(broker):
     for bad in ({"decision": "accept", "by": "evil"}, {"decision": "maybe", "by": "pet"}, {"decision": "accept"}):
         assert post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, **bad}).json() == {"ok": False}
     assert broker.approvals.pending()
-    post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, "decision": "skip", "by": "telegram"})
+    post(broker, f"/api/{TOKEN}/decide", {"request_id": a.request_id, "decision": "skip", "by": "pet"})
     wait()
 
 
@@ -231,8 +235,259 @@ def test_decide_accepts_cli(broker):
     assert a.decided_by == "cli"
 
 
+def _post_refused(broker, path, obj) -> int | None:
+    try:
+        return post(broker, path, obj).status
+    except (ConnectionError, urllib.error.URLError):
+        return None
+
+
 def test_authorised_hook_clears_forbidden_count(broker):
-    post(broker, "/h/wrong/Stop", {"session_id": "s1", "cwd": "x"})
-    assert broker.forbidden == 1
+    assert _post_refused(broker, "/h/wrong/Stop", {"session_id": "s1", "cwd": "x"}) in (403, None)
+    assert wait_until(lambda: broker.forbidden == 1)
     post(broker, f"/h/{TOKEN}/Stop", {"session_id": "s1", "cwd": "x"})
     assert broker.forbidden == 0
+
+
+def test_on_hook_sees_payload_without_tokens(broker):
+    got = []; broker.on_hook = got.append
+    assert post(broker, f"/h/{TOKEN}/PostToolUse", {"session_id": "s1", "cwd": "x", "tool_name": "Bash",
+                                                    "tool_input": {"command": "pytest"}}).status == 200
+    assert got[0].event == "PostToolUse" and got[0].payload["tool_input"]["command"] == "pytest"
+    post(broker, f"/h/{TOKEN}/SessionStart", {"session_id": "s1", "messaging_socket": "p", "messaging_token": "t"})
+    assert "messaging_token" not in got[-1].payload and "messaging_socket" not in got[-1].payload
+    broker.on_hook = lambda ev: 1 / 0
+    assert post(broker, f"/h/{TOKEN}/Stop", {"session_id": "s1", "cwd": "x"}).status == 200
+
+
+def _history(tmp_path) -> str:
+    return "".join(p.read_text("utf-8") for p in tmp_path.glob("history-*.jsonl"))
+
+
+def test_telegram_decide_replay_and_forgery(full_broker):
+    b = full_broker; tg = b.telegram_token
+    held = start_permission_request_in_thread(b, "s1", "git push")
+    wait_until(lambda: b.approvals.pending() and b.alerts.log)
+    rid = b.approvals.pending()[0].request_id
+    code = b.alerts.log[rid].code
+    assert any(f"Reply ok #{rid} {code} or skip #{rid} {code}" in t for t in b.sent_texts)
+    assert post(b, f"/api/{tg}/cancel", {"id": rid, "by": "telegram", "code": code}).json()["ok"] is False
+    assert post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "accept", "by": "telegram"}).json() == {"ok": False}
+    assert post(b, f"/api/{tg}/decide", {"request_id": "#" + rid, "decision": "accept", "by": "telegram",
+                                         "code": code}).json() == {"ok": True}
+    assert post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "skip", "by": "telegram",
+                                         "code": code}).json() == {"ok": False}
+    assert held().json()["hookSpecificOutput"]["decision"]["behavior"] == "allow"
+    b.send_ok = False
+    held2 = start_permission_request_in_thread(b, "s2", "rm x")
+    wait_until(lambda: b.approvals.pending()); rid2 = b.approvals.pending()[0].request_id
+    assert post(b, f"/api/{tg}/decide", {"request_id": rid2, "decision": "accept", "by": "telegram",
+                                         "code": code}).json() == {"ok": False}
+    assert post(b, f"/api/{TOKEN}/decide", {"request_id": rid2, "decision": "skip", "by": "pet"}).json() == {"ok": True}
+    held2()
+    assert post(b, f"/api/{TOKEN}/decide", {"request_id": "ffffff", "decision": "accept", "by": "mallory"}).json() == {"ok": False}
+
+
+def test_dispatch_pause_message_final_routes(full_broker, tmp_path):
+    b = full_broker; (tmp_path / "work" / "proj").mkdir(parents=True)
+    body = {"task": "do it", "model": "haiku", "cwd": str(tmp_path / "work" / "proj"), "reason": "r"}
+    r = post(b, f"/api/{TOKEN}/dispatch", body).json(); assert r["ok"] and r["status"] == "started"
+    post(b, f"/api/{TOKEN}/pause", {"paused": True, "by": "cli"})
+    assert b.paused and post(b, f"/api/{TOKEN}/dispatch", body).json() == {"ok": False, "status": "refused", "message": PAUSED, "id": None}
+    assert get(b, f"/api/{TOKEN}/info").json() == {"paused": True, "workers": 1, "cap": 20}
+    assert post(b, f"/api/{TOKEN}/message", {"session_id": "nope", "text": "x", "by": "cli"}).json()["ok"] is False
+    post(b, f"/h/{TOKEN}/Stop", {"session_id": "s1", "cwd": "x", "transcript_path": r"C:\elsewhere\t.jsonl"})
+    assert post(b, f"/api/{TOKEN}/message", {"session_id": "s1", "text": "hi", "by": "cli"}).json()["ok"] is True
+    assert post(b, f"/api/{TOKEN}/final", {"session_id": "s1"}).json() == {"text": None, "message": "no transcript known for that session"}
+
+
+def test_session_start_rejects_non_pipe_socket(broker):
+    post(broker, f"/h/{TOKEN}/SessionStart", {"session_id": "s1", "cwd": "x", "messaging_socket": r"C:\Users\x\.bashrc",
+                                               "messaging_token": "T"})
+    assert "s1" not in broker.messaging
+
+
+def test_failure_alert_on_stop_failure(full_broker):
+    post(full_broker, f"/h/{TOKEN}/StopFailure", {"session_id": "s1", "cwd": r"D:\work\proj"})
+    assert wait_until(lambda: any(t.startswith("proj failed: stopped with an error") for t in full_broker.sent_texts))
+
+
+def test_routes_validate_bodies_and_missing_collaborators(full_broker, broker, tmp_path, monkeypatch):
+    from petorch import broker as broker_mod
+    b = full_broker
+    assert post(b, f"/api/{TOKEN}/dispatch", {"task": 1, "model": "haiku", "cwd": "x", "reason": "r"}).status == 400
+    assert post(b, f"/api/{TOKEN}/message", {"session_id": "s1", "text": 5, "by": "cli"}).status == 400
+    assert post(b, f"/api/{TOKEN}/pause", {"paused": "yes", "by": "cli"}).status == 400
+    post(b, f"/h/{TOKEN}/Stop", {"session_id": "s1", "cwd": "x"})
+    assert post(b, f"/api/{TOKEN}/message", {"session_id": "s1", "text": "x" * 8001, "by": "cli"}).json() == \
+        {"ok": False, "message": "message must be 1-8000 characters"}
+    b.table.hide("s1")
+    assert post(b, f"/api/{TOKEN}/message", {"session_id": "s1", "text": "hi", "by": "cli"}).json() == \
+        {"ok": False, "message": "unknown session"}
+    t = tmp_path / "t.jsonl"; t.write_text("", "utf-8")
+    monkeypatch.setattr(broker_mod, "allowed_transcript", lambda p: t if p == str(t) else None)
+    post(b, f"/h/{TOKEN}/Stop", {"session_id": "s2", "cwd": "x", "transcript_path": str(t)})
+    assert post(b, f"/api/{TOKEN}/final", {"session_id": "s2"}).json() == {"text": None, "message": "no final message yet"}
+    t.write_text('{"type": "assistant", "message": {"content": [{"type": "text", "text": "done"}]}}\n', "utf-8")
+    assert post(b, f"/api/{TOKEN}/final", {"session_id": "s2"}).json() == {"text": "done", "message": ""}
+    assert get(b, f"/api/{TOKEN}/sessions").json()[0]["model"] is None
+    na = {"ok": False, "message": "not available"}
+    assert get(broker, f"/api/{TOKEN}/info").json() == na
+    assert post(broker, f"/api/{TOKEN}/cancel", {"id": "w1", "by": "cli"}).json() == na
+    assert post(broker, f"/api/{TOKEN}/dispatch", {"task": "t", "model": "haiku", "cwd": "x", "reason": "r"}).json() == na
+    assert post(broker, f"/api/{TOKEN}/message", {"session_id": "s1", "text": "x", "by": "cli"}).json() == na
+
+
+def test_user_prompt_submit_marks_message_delivered(full_broker):
+    b = full_broker
+    mid = b.messages.enqueue("s1", "hi", "cli"); b.messages.get(mid).state = "sent"
+    post(b, f"/h/{TOKEN}/UserPromptSubmit", {"session_id": "s1", "cwd": "x"})
+    assert b.messages.get(mid).state == "delivered"
+
+
+def test_orchestrator_token_cannot_decide_cancel_or_resume(full_broker, tmp_path):
+    b, orch = full_broker, full_broker.orchestrator_token
+    refused = {"ok": False, "message": "the orchestrator cannot decide"}
+    held = start_permission_request_in_thread(b, "s1", "git push")
+    wait_until(lambda: b.approvals.pending())
+    rid = b.approvals.pending()[0].request_id
+    for by in ("cli", "pet", "telegram"):
+        assert post(b, f"/api/{orch}/decide", {"request_id": rid, "decision": "accept", "by": by}).json() == refused
+    assert b.approvals.pending()
+    (tmp_path / "work" / "proj").mkdir(parents=True)
+    body = {"task": "do it", "model": "haiku", "cwd": str(tmp_path / "work" / "proj"), "reason": "r"}
+    started = post(b, f"/api/{orch}/dispatch", body).json()
+    assert started["status"] == "started"
+    assert post(b, f"/api/{orch}/cancel", {"id": started["id"], "by": "cli"}).json() == refused
+    b.dispatcher.cap = lambda: 0
+    over = post(b, f"/api/{orch}/dispatch", body).json()
+    assert over["status"] == "overcap"
+    assert post(b, f"/api/{orch}/decide", {"request_id": over["id"], "decision": "accept", "by": "cli"}).json() == refused
+    assert [o.id for o in b.dispatcher.overcaps()] == [over["id"]]
+    assert post(b, f"/api/{orch}/pause", {"paused": True, "by": "cli"}).json() == {"ok": True, "paused": True}
+    assert post(b, f"/api/{orch}/pause", {"paused": False, "by": "cli"}).json()["ok"] is False and b.paused
+    assert post(b, f"/api/{TOKEN}/cancel", {"id": started["id"], "by": "cli"}).json() == {"ok": True}
+    assert post(b, f"/api/{TOKEN}/decide", {"request_id": rid, "decision": "skip", "by": "pet"}).json() == {"ok": True}
+    held()
+    assert '"by": "orchestrator"' in _history(tmp_path)
+
+
+def test_telegram_token_cannot_resume_and_owner_cannot_claim_telegram(full_broker, tmp_path):
+    b, tg = full_broker, full_broker.telegram_token
+    held = start_permission_request_in_thread(b, "s1", "ls")
+    wait_until(lambda: b.approvals.pending() and b.alerts.log)
+    rid = b.approvals.pending()[0].request_id
+    assert post(b, f"/api/{TOKEN}/decide", {"request_id": rid, "decision": "accept", "by": "telegram"}).json() == {"ok": False}
+    (tmp_path / "work" / "proj").mkdir(parents=True)
+    started = post(b, f"/api/{TOKEN}/dispatch", {"task": "t", "model": "haiku", "cwd": str(tmp_path / "work" / "proj"),
+                                                 "reason": "r"}).json()
+    wait_until(lambda: started["id"] in b.alerts.log)
+    assert post(b, f"/api/{TOKEN}/cancel", {"id": started["id"], "by": "telegram"}).json() == {"ok": False}
+    assert post(b, f"/api/{TOKEN}/pause", {"paused": True, "by": "telegram"}).json()["ok"] is False and not b.paused
+    assert post(b, f"/api/{tg}/pause", {"paused": True, "by": "cli"}).json() == {"ok": True, "paused": True}
+    assert post(b, f"/api/{tg}/pause", {"paused": False, "by": "telegram"}).json()["ok"] is False and b.paused
+    assert post(b, f"/api/{TOKEN}/pause", {"paused": False, "by": "cli"}).json() == {"ok": True, "paused": False}
+    assert post(b, f"/api/{tg}/cancel", {"id": started["id"], "by": "cli",
+                                         "code": b.alerts.log[started["id"]].code}).json() == {"ok": True}
+    assert post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "skip", "by": "cli",
+                                         "code": b.alerts.log[rid].code}).json() == {"ok": True}
+    held()
+    text = _history(tmp_path)
+    assert '"decided_by": "telegram"' in text and '"by": "telegram"' in text
+
+
+def test_unknown_token_refused_and_hooks_need_owner(full_broker):
+    b = full_broker
+    assert b.orchestrator_token != b.telegram_token and min(len(b.orchestrator_token), len(b.telegram_token)) >= 32
+    assert post(b, "/api/nope/decide", {"request_id": "x", "decision": "accept", "by": "cli"}).status == 403
+    assert post(b, f"/api/{b.telegram_token}x/pause", {"paused": True, "by": "cli"}).status == 403 and not b.paused
+    assert get(b, "/api/nope/info").status == 403
+    assert b.forbidden == 3
+    for tok in (b.orchestrator_token, b.telegram_token):
+        assert post(b, f"/h/{tok}/Stop", {"session_id": "s1", "cwd": "x"}).status == 403
+        assert get(b, f"/api/{tok}/info").json() == {"paused": False, "workers": 0, "cap": 20}
+    assert b.table.sessions() == [] and b.forbidden == 3
+    assert post(b, "/h/nope/Stop", {"session_id": "s1", "cwd": "x"}).status == 403 and b.forbidden == 4
+
+
+
+@pytest.mark.parametrize("cwd,msg", [(r"C:\work\x", BLOCKED), ("c:/WORK", BLOCKED), (r"\\server\share\x", DEVICE)])
+def test_message_and_final_refuse_blocked_session_cwd(full_broker, cwd, msg):
+    b = full_broker
+    post(b, f"/h/{TOKEN}/Stop", {"session_id": "s1", "cwd": cwd, "transcript_path": r"C:\elsewhere\t.jsonl"})
+    for tok in (TOKEN, b.orchestrator_token, b.telegram_token):
+        assert post(b, f"/api/{tok}/message", {"session_id": "s1", "text": "hi", "by": "cli"}).json() == \
+            {"ok": False, "message": msg}
+        assert post(b, f"/api/{tok}/final", {"session_id": "s1"}).json() == {"text": None, "message": msg}
+    assert b.messages._msgs == {}
+
+
+def test_three_wrong_codes_lock_the_id_for_telegram_only(full_broker):
+    b, tg = full_broker, full_broker.telegram_token
+    held = start_permission_request_in_thread(b, "s1", "git push")
+    wait_until(lambda: b.approvals.pending() and b.alerts.log)
+    rid = b.approvals.pending()[0].request_id
+    code = b.alerts.log[rid].code
+    wrong = "000000" if code != "000000" else "111111"
+    for _ in range(3):
+        assert post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "accept", "code": wrong}).json() == {"ok": False}
+    assert post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "accept", "code": code}).json() == {"ok": False}
+    assert post(b, f"/api/{TOKEN}/decide", {"request_id": rid, "decision": "skip", "by": "pet"}).json() == {"ok": True}
+    assert held().json()["hookSpecificOutput"]["decision"]["behavior"] == "deny"
+
+
+def test_telegram_overcap_needs_the_code(full_broker, tmp_path):
+    b, tg = full_broker, full_broker.telegram_token
+    (tmp_path / "work" / "proj").mkdir(parents=True)
+    b.dispatcher.cap = lambda: 0
+    over = post(b, f"/api/{TOKEN}/dispatch", {"task": "t", "model": "haiku", "cwd": str(tmp_path / "work" / "proj"),
+                                              "reason": "r"}).json()
+    wait_until(lambda: over["id"] in b.alerts.log)
+    code = b.alerts.log[over["id"]].code
+    assert any(f"Reply ok #{over['id']} {code} or skip #{over['id']} {code}" in t for t in b.sent_texts)
+    assert post(b, f"/api/{tg}/decide", {"request_id": over["id"], "decision": "skip"}).json() == {"ok": False}
+    assert post(b, f"/api/{tg}/decide", {"request_id": over["id"], "decision": "skip", "code": code}).json() == {"ok": True}
+
+
+def test_confirmation_codes_never_leak(full_broker, tmp_path, monkeypatch, capsys, caplog):
+    from test_petctl import _setup
+    caplog.set_level("DEBUG")
+    b, tg = full_broker, full_broker.telegram_token
+    held = start_permission_request_in_thread(b, "s1", "git push")
+    wait_until(lambda: b.approvals.pending() and b.alerts.log)
+    rid = b.approvals.pending()[0].request_id
+    (tmp_path / "work" / "proj").mkdir(parents=True)
+    body = {"task": "t", "model": "haiku", "cwd": str(tmp_path / "work" / "proj"), "reason": "r"}
+    b.dispatcher.cap = lambda: 0
+    over = post(b, f"/api/{TOKEN}/dispatch", body).json()
+    b.dispatcher.cap = lambda: 20
+    started = post(b, f"/api/{TOKEN}/dispatch", body).json()
+    wait_until(lambda: over["id"] in b.alerts.log and started["id"] in b.alerts.log)
+    codes = [b.alerts.log[i].code for i in (rid, over["id"], started["id"])]
+    found = lambda c, text: re.search(rf"(?<!\d){c}(?!\d)", text) is not None
+    assert all(any(found(c, t) for t in b.sent_texts) for c in codes)
+    replies = [get(b, f"/api/{tok}/{name}").text for tok in (TOKEN, b.orchestrator_token, tg)
+               for name in ("sessions", "pending", "info")]
+    replies.append(post(b, f"/api/{tg}/decide", {"request_id": rid, "decision": "skip", "code": "x"}).text)
+    replies.append(post(b, f"/api/{tg}/cancel", {"id": started["id"], "code": codes[2]}).text)
+    replies.append(post(b, f"/api/{tg}/decide", {"request_id": over["id"], "decision": "skip", "code": codes[1]}).text)
+    _setup(tmp_path, monkeypatch, b.port)
+    monkeypatch.setenv("PETORCH_TOKEN", tg)
+    for argv in (["status"], ["pending"], ["decide", rid, "accept", "--code", "999999x"],
+                 ["decide", rid, "skip", "--by", "telegram", "--code", codes[0]]):
+        petctl.main(argv)
+    held()
+    out = "".join(replies) + capsys.readouterr().out + caplog.text + _history(tmp_path) + repr(b.alerts.log)
+    assert '"ok": true' in "".join(replies[-2:]) and '"decided_by": "telegram"' in out
+    assert not any(found(c, out) for c in codes)
+
+
+def test_client_reset_is_not_logged(capsys):
+    from petorch.broker import _Server
+    srv = _Server.__new__(_Server)
+    for exc in (ConnectionResetError, ConnectionAbortedError):
+        try:
+            raise exc
+        except exc:
+            srv.handle_error(None, ("127.0.0.1", 1))
+    assert capsys.readouterr().err == ""

@@ -2,7 +2,9 @@ import json
 
 import pytest
 
-from petorch.atlas import AnimationSet, AtlasError, Row, frame_rect, load_atlas, look_frame
+from petorch.app import load_animations
+from petorch.atlas import AnimationSet, Atlas, AtlasError, Row, frame_rect, load_atlas, look_frame
+from petorch.config import Settings
 
 
 def test_load_real_layout(fixtures):
@@ -76,3 +78,36 @@ def test_bad_extra_keeps_base(tmp_path, fixtures):
     assert anim is not None and anim.base.cell_w == 192 and anim.extra is None and len(errors) == 1
     anim, errors = load_animations(replace(Settings(), pet_meta=bad, pet_sheet=bad, extra_meta=good, extra_sheet=good))
     assert anim is None and len(errors) == 1
+
+
+def test_extra_contract_fixture(fixtures, tmp_path, base_atlas):
+    sheet = tmp_path / "extra.png"; sheet.write_bytes(b"x")
+    extra = load_atlas(fixtures / "extra_request.json", sheet)
+    s = AnimationSet(base_atlas, extra)
+    for state in ("raise-left-paw", "raise-right-paw", "sleep", "celebrate"):
+        atlas, row = s.resolve(state)
+        assert atlas is extra and row.state == state and 1 <= row.frames <= 8
+
+
+def test_frames_beyond_columns_rejected(tmp_path):
+    meta, sheet = tmp_path / "m.json", tmp_path / "s.png"; sheet.write_bytes(b"x")
+    meta.write_text(json.dumps({"atlas": {"columns": 4, "cell_width": 192, "cell_height": 208},
+                                "rows": [{"state": "idle", "row": 0, "frames": 5}]}), "utf-8")
+    with pytest.raises(AtlasError):
+        load_atlas(meta, sheet)
+
+
+def test_extra_with_other_cell_size_rejected(base_atlas, fixtures):
+    odd = Atlas(fixtures / "pet_request.json", 8, 128, 128, {"sleep": Row("sleep", 0, 4)})
+    with pytest.raises(AtlasError, match="cell size"):
+        AnimationSet(base_atlas, odd)
+
+
+def test_load_animations_drops_mismatched_extra(tmp_path, fixtures):
+    sheet = tmp_path / "s.png"; sheet.write_bytes(b"x")
+    meta = tmp_path / "extra.json"
+    meta.write_text(json.dumps({"atlas": {"columns": 8, "cell_width": 128, "cell_height": 128},
+                                "rows": [{"state": "sleep", "row": 0, "frames": 4}]}), "utf-8")
+    anim, errors = load_animations(Settings(pet_meta=fixtures / "pet_request.json", pet_sheet=sheet,
+                                            extra_meta=meta, extra_sheet=sheet))
+    assert anim.extra is None and "cell size" in errors[0]

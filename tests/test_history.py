@@ -47,3 +47,12 @@ def test_concurrent_append(tmp_path):
     [t.join() for t in ts]
     rows = h.read(date(2026, 12, 10))
     assert len(rows) == 400 and len({(r["t"], r["i"]) for r in rows}) == 400
+
+
+def test_read_skips_torn_lines(tmp_path):
+    h = History(tmp_path, clock=lambda: datetime(2026, 12, 10, 9))
+    h.append("hook", event="Stop", session_id="s1")
+    with h._path(date(2026, 12, 10)).open("a", encoding="utf-8") as f:
+        f.write('{"kind": "ho\n[1]\n')
+    h.append("permission", session_id="s2", decision="skip", decided_by="pet")
+    assert [r["kind"] for r in h.read(date(2026, 12, 10))] == ["hook", "permission"]

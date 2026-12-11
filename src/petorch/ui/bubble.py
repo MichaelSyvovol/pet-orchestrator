@@ -1,6 +1,7 @@
 import re
 import time
 
+from PySide6 import QtGui
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -8,8 +9,10 @@ from petorch.inbox import InboxItem, order
 
 DETAIL_MAX = 120
 GUARD_MS = 400
-_DOT = {"approval": "#e0a000", "blocked": "#e0a000", "auto-skipped": "#888888", "failed": "#d03030",
-        "stale": "#a06020", "finished": "#30a050"}
+_DOT = {"approval": "#e0a000", "overcap": "#e0a000", "dispatched": "#3070d0", "blocked": "#e0a000",
+        "undelivered": "#a06020", "auto-skipped": "#888888", "failed": "#d03030", "cost": "#d03030",
+        "stale": "#a06020", "finished": "#30a050", "digest": "#3070d0"}
+DECIDABLE = ("approval", "overcap")
 
 
 def cut(text: str) -> str:
@@ -44,6 +47,8 @@ class ItemView(QFrame):
 
     decided = Signal(str, str)
     open_session = Signal(str)
+    cancelled = Signal(str)
+    check_status = Signal(str)
 
     def __init__(self, item: InboxItem, clock=time.time, full: bool = False, parent=None):
         super().__init__(parent)
@@ -61,7 +66,7 @@ class ItemView(QFrame):
         self.title = plain_label(breakable(shown(item.title)))
         self.detail = plain_label(breakable(shown(item.detail)))
         if shown(item.title) != item.title:
-            self.title.setToolTip(item.title)
+            self.title.setToolTip(QtGui.Qt.convertFromPlainText(item.title))
         self.folder = plain_label(breakable(item.folder))
         self.folder.setVisible(bool(item.folder))
         col.addWidget(self.title)
@@ -69,27 +74,36 @@ class ItemView(QFrame):
         col.addWidget(self.folder)
         lay.addLayout(col, 1)
         lay.addWidget(plain_label(age_text(clock() - item.created_at)), 0, Qt.AlignTop)
-        self.accept = self.skip = self.open = None
-        if item.kind == "approval" and item.request_id:
+        self.accept = self.skip = self.open = self.cancel = self.check = None
+        if item.kind in DECIDABLE and item.request_id:
             self.accept, self.skip = QPushButton("Accept"), QPushButton("Skip")
             self.accept.clicked.connect(lambda: self._decide("accept"))
             self.skip.clicked.connect(lambda: self._decide("skip"))
             buttons.addWidget(self.accept)
             buttons.addWidget(self.skip)
-        else:
+        elif item.kind == "dispatched":
+            self.cancel = QPushButton("Cancel")
+            self.cancel.clicked.connect(self._cancel)
+            buttons.addWidget(self.cancel)
+        elif item.session_id:
             self.open = QPushButton("Open")
             self.open.clicked.connect(self.click_body)
             buttons.addWidget(self.open)
-        for b in (self.accept, self.skip, self.open):
+            if item.kind == "stale" and item.background:
+                self.check = QPushButton("Check status")
+                self.check.clicked.connect(self._check)
+                buttons.addWidget(self.check)
+        for b in (self.accept, self.skip, self.open, self.cancel, self.check):
             if b:
                 b.setFocusPolicy(Qt.NoFocus)
 
     def _set_buttons(self, enabled: bool) -> None:
-        self.accept.setEnabled(enabled)
-        self.skip.setEnabled(enabled)
+        for b in (self.accept, self.skip, self.cancel):
+            if b:
+                b.setEnabled(enabled)
 
     def hold_buttons(self, ms: int) -> None:
-        if self.accept and ms > 0:
+        if (self.accept or self.cancel) and ms > 0:
             self._set_buttons(False)
             QTimer.singleShot(ms, self, self._release)
 
@@ -102,8 +116,18 @@ class ItemView(QFrame):
         self._set_buttons(False)
         self.decided.emit(self._item.request_id, decision)
 
+    def _cancel(self) -> None:
+        self._done = True
+        self._set_buttons(False)
+        self.cancelled.emit(self._item.request_id)
+
+    def _check(self) -> None:
+        self.check.setEnabled(False)
+        self.check_status.emit(self._item.session_id)
+
     def click_body(self) -> None:
-        self.open_session.emit(self._item.session_id)
+        if self._item.session_id:
+            self.open_session.emit(self._item.session_id)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -113,6 +137,8 @@ class ItemView(QFrame):
 class Bubble(QWidget):
     decided = Signal(str, str)
     open_session = Signal(str)
+    cancelled = Signal(str)
+    check_status = Signal(str)
 
     def __init__(self, clock=time.time, guard_ms: int = GUARD_MS, parent=None):
         super().__init__(parent)
@@ -139,8 +165,8 @@ class Bubble(QWidget):
             self.hide()
             return
         shown = self._view._item if self._view else None
-        pinned = shown.request_id if shown and shown.kind == "approval" else None
-        top = next((i for i in items if pinned and i.kind == "approval" and i.request_id == pinned), None) \
+        pinned = shown.request_id if shown and shown.kind in DECIDABLE else None
+        top = next((i for i in items if pinned and i.kind in DECIDABLE and i.request_id == pinned), None) \
             or order(items)[0]
         key = (top, int(self._clock() // 60))
         if key != self._key:
@@ -149,6 +175,8 @@ class Bubble(QWidget):
             self._view = ItemView(top, self._clock)
             self._view.decided.connect(self.decided)
             self._view.open_session.connect(self.open_session)
+            self._view.cancelled.connect(self.cancelled)
+            self._view.check_status.connect(self.check_status)
             self._lay.insertWidget(0, self._view)
             if top.request_id != pinned:
                 self._view.hold_buttons(self._guard_ms)
@@ -156,6 +184,9 @@ class Bubble(QWidget):
         self._more.setText(f"+{n} more" if n else "")
         self._more.setVisible(bool(n))
         self.show()
+
+    def rebuild(self) -> None:
+        self._key = None
 
     def title_text(self) -> str:
         return self._view.title.text() if self._view else ""

@@ -1,0 +1,2 @@
+none
+# Windows-only app (design non-goal: macOS/Linux): PySide6 tray/hotkey and Win32 ctypes calls. Tests run on Windows: .venv\Scripts\python -m pytest

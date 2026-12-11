@@ -2,7 +2,8 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-from petorch.config import Settings, app_dirs, hook_token, load_settings, save_settings
+from petorch.config import Settings, app_dirs, hook_token, load_settings, save_setting, save_settings
+from petorch.reactions import DEFAULT_TEST_PATTERNS
 
 
 def test_defaults_when_file_missing(tmp_path):
@@ -96,3 +97,35 @@ def test_load_errors_are_collected(tmp_path):
     assert len(errors) == 1 and "scale" in errors[0]
     p.write_text("{oops", encoding="utf-8"); errors.clear()
     assert load_settings(p, errors) == Settings() and len(errors) == 1
+
+
+def test_plan2_defaults(tmp_path):
+    s = load_settings(tmp_path / "none.json")
+    assert (s.orchestrator_model, s.fallback_model, s.worker_cap) == ("fable", "opus", 20)
+    assert s.daily_cost_warn_usd is None and s.telegram_alerts is True and s.telegram_inbound is False
+
+
+def test_plan2_bad_values_fall_back(tmp_path):
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"orchestrator_model": "fable; rm", "worker_cap": 0, "daily_cost_warn_usd": 0.1,
+                             "telegram_inbound": 1, "fallback_model": "claude-opus-5-5[1m]"}), "utf-8")
+    s = load_settings(p)
+    assert s.orchestrator_model == "fable" and s.worker_cap == 20 and s.daily_cost_warn_usd is None
+    assert s.telegram_inbound is False and s.fallback_model == "claude-opus-5-5[1m]"
+
+
+def test_save_setting_keeps_other_keys(tmp_path):
+    p = tmp_path / "c.json"; p.write_text('{"future": 1, "scale": 0.75}', "utf-8")
+    assert save_setting(p, "daily_cost_warn_usd", 7.5)
+    raw = json.loads(p.read_text("utf-8")); assert raw == {"future": 1, "scale": 0.75, "daily_cost_warn_usd": 7.5}
+    assert load_settings(p).daily_cost_warn_usd == 7.5
+    p.write_text("{bad", "utf-8"); assert not save_setting(p, "worker_cap", 5) and p.read_text("utf-8") == "{bad"
+
+
+def test_test_patterns_setting(tmp_path):
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"test_patterns": [r"\bmake check\b"]}), "utf-8")
+    assert load_settings(p).test_patterns == (r"\bmake check\b",)
+    for bad in ([], ["("], "pytest", [1]):
+        p.write_text(json.dumps({"test_patterns": bad}), "utf-8"); errors = []
+        assert load_settings(p, errors).test_patterns == DEFAULT_TEST_PATTERNS and errors

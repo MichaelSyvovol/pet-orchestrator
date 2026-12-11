@@ -123,8 +123,68 @@ def start_permission_request_in_thread(broker, session_id, command):
 
 
 @pytest.fixture
+def pet_app(app, tmp_path, monkeypatch):
+    from petorch import app as app_mod, costs
+    from petorch.costs import CostMeter
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    cfg = tmp_path / "roaming" / "pet-orchestrator"
+    cfg.mkdir(parents=True)
+    (cfg / "config.json").write_text(json.dumps({"port": 0, "pet_meta": str(tmp_path / "none.json"),
+                                                  "pet_sheet": str(tmp_path / "none.png"), "scale": 99}), "utf-8")
+    hotkeys = []
+    monkeypatch.setattr(app_mod, "register_hotkey", lambda spec, cb: hotkeys.append(cb) or True)
+    monkeypatch.setattr(app_mod, "read_agents", lambda: [])
+    monkeypatch.setattr(costs, "default", CostMeter(which=lambda n: None))
+    from fakes import FakeRunner
+    sent_texts, launched, stopped, tg_launched, runner = [], [], [], [], FakeRunner([])
+    monkeypatch.setattr(app_mod, "telegram_sender", lambda: lambda text: (sent_texts.append(text), True)[1])
+    monkeypatch.setattr(app_mod, "run_launch", lambda argv, cwd: (launched.append((argv, cwd)), 0)[1])
+    monkeypatch.setattr(app_mod, "run_stop", stopped.append)
+    monkeypatch.setattr(app_mod, "git_toplevel", lambda p: None)
+    monkeypatch.setattr(app_mod, "chat_runner", runner)
+    monkeypatch.setattr(app_mod, "tg_launch", lambda model, **kw: tg_launched.append((model, kw)) or True)
+    monkeypatch.setattr(app_mod, "ask_threshold", lambda parent=None: 7.5)
+    a = app_mod.PetApp(app)
+    a.dispatcher.root = tmp_path / "work"
+    a.launched, a.runner, a.tg_launched, a.sent_texts, a.hotkeys = launched, runner, tg_launched, sent_texts, hotkeys
+    yield a
+    a.timer.stop()
+    a.shutdown()
+    for w in (a.pet, a.bubble, a.panel):
+        w.hide()
+
+
+@pytest.fixture
 def broker(tmp_path):
     b = Broker(TOKEN, SessionTable(), ApprovalQueue(), History(tmp_path), port=0)
+    b.start()
+    yield b
+    b.stop()
+
+
+@pytest.fixture
+def full_broker(tmp_path):
+    from petorch.alerts import Alerts
+    from petorch.dispatch import Dispatcher
+    from petorch.msgqueue import MessageQueue
+    table, history = SessionTable(), History(tmp_path)
+    sent_texts, launched, stopped = [], [], []
+
+    def sender(text):
+        sent_texts.append(text)
+        return b.send_ok
+
+    def launch(argv, cwd):
+        launched.append((argv, cwd))
+        return 0
+
+    alerts = Alerts(sender, lambda: False, history)
+    b = Broker(TOKEN, table, ApprovalQueue(), history, port=0, alerts=alerts,
+               messages=MessageQueue(send=lambda sock, tok, texts: True))
+    b.send_ok, b.sent_texts, b.launched, b.stopped = True, sent_texts, launched, stopped
+    b.dispatcher = Dispatcher(table, history, alerts, cap=lambda: 20, paused=lambda: b.paused, launch=launch,
+                              stop=stopped.append, toplevel=lambda p: None, root=tmp_path / "work")
     b.start()
     yield b
     b.stop()
