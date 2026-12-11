@@ -7,14 +7,16 @@ def test_snippet_shape():
                       "PermissionRequest", "PermissionDenied", "PostToolUse", "PostToolUseFailure", "SessionEnd"}
     assert "PreToolUse" not in s
     pr = s["PermissionRequest"][0]["hooks"][0]
-    assert pr["type"] == "http" and pr["url"] == "http://127.0.0.1:47823/h/TOK/PermissionRequest" and pr["timeout"] == 620
+    assert pr == {"type": "command", "command": r'"C:\py\python.exe" -I -S "D:\x\s.py" PermissionRequest 618',
+                  "timeout": 620}
+    assert all(h["hooks"][0]["type"] == "command" for v in s.values() for h in v)
     assert s["PostToolUse"][0]["matcher"] == "Bash"
-    assert s["SessionStart"][0]["hooks"][0]["type"] == "command"
 
 
 def test_snippet_timeouts_and_quoting():
-    s = hooks_snippet(1, "T", r"C:\a b\python.exe", r"D:\my dir\session_start.py")["hooks"]
-    assert s["SessionStart"][0]["hooks"][0]["command"] == r'"C:\a b\python.exe" -I -S "D:\my dir\session_start.py"'
+    s = hooks_snippet(1, "T", r"C:\a b\python.exe", r"D:\my dir\relay.py")["hooks"]
+    assert s["SessionStart"][0]["hooks"][0]["command"] == r'"C:\a b\python.exe" -I -S "D:\my dir\relay.py"'
+    assert s["Stop"][0]["hooks"][0]["command"] == r'"C:\a b\python.exe" -I -S "D:\my dir\relay.py" Stop 3'
     assert s["Stop"][0]["hooks"][0]["timeout"] == 5
     assert s["PostToolUseFailure"][0]["hooks"][0]["timeout"] == 5
     assert "matcher" not in s["Stop"][0]

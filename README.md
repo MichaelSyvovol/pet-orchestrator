@@ -27,7 +27,7 @@ The hotkey (default `Alt+Win+C`) opens the orchestrator chat. On first launch th
 
 The printed block embeds the hook token, the port and absolute paths to the venv interpreter and this repo. Re-run `hook_settings` and merge again after moving the repo or recreating the venv, or after changing `port` or `approval_timeout_s`.
 
-With the pet off, Claude Code prints a one-line "SessionEnd hook … failed: ECONNREFUSED" and continues; permission prompts fall back to Claude Code's own prompt.
+Every hook is a command hook that runs `src/petorch/hooks/relay.py`, which forwards the event to the pet. With the pet off, the relay exits silently and permission prompts fall back to Claude Code's own prompt. Settings merged before this change hold `"type": "http"` entries that print "hook failed: ECONNREFUSED" while the pet is off; replace them with the new block.
 
 Sprite paths, port, hotkey, timings and the sleep window are in `%APPDATA%\pet-orchestrator\config.json`. Orchestrator settings there (default in brackets):
 

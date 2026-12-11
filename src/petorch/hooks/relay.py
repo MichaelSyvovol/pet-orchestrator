@@ -4,7 +4,8 @@ import os
 import sys
 
 
-def main(stdin=None, env=os.environ, port=None, config_dir=None) -> int:
+def main(stdin=None, env=os.environ, port=None, config_dir=None, event="SessionStart", read_s=0.03,
+         stdout=None) -> int:
     try:
         stdin = stdin or sys.stdin
         if hasattr(stdin, "reconfigure"):
@@ -17,10 +18,11 @@ def main(stdin=None, env=os.environ, port=None, config_dir=None) -> int:
         body = json.loads(stdin.read())
         if not isinstance(body, dict):
             return 0
-        for key, var in (("messaging_socket", "CLAUDE_CODE_MESSAGING_SOCKET"),
-                         ("messaging_token", "CLAUDE_CODE_MESSAGING_TOKEN")):
-            if env.get(var):
-                body[key] = env[var]
+        if event == "SessionStart":
+            for key, var in (("messaging_socket", "CLAUDE_CODE_MESSAGING_SOCKET"),
+                             ("messaging_token", "CLAUDE_CODE_MESSAGING_TOKEN")):
+                if env.get(var):
+                    body[key] = env[var]
         if not port:
             try:
                 with open(os.path.join(config_dir, "config.json"), encoding="utf-8") as f:
@@ -28,15 +30,22 @@ def main(stdin=None, env=os.environ, port=None, config_dir=None) -> int:
             except (OSError, ValueError, AttributeError):
                 pass
             port = port if type(port) is int else 47823
+        # short connect so a stopped pet costs nothing; the read waits as long as the broker may answer
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.03)
-        conn.request("POST", f"/h/{token}/SessionStart", json.dumps(body).encode("utf-8"),
+        conn.connect()
+        conn.sock.settimeout(read_s)
+        conn.request("POST", f"/h/{token}/{event}", json.dumps(body).encode("utf-8"),
                      {"Content-Type": "application/json"})
-        conn.getresponse().read()
+        resp = conn.getresponse()
+        out = resp.read()
         conn.close()
+        if resp.status == 200 and json.loads(out or b"{}"):
+            (stdout or sys.stdout).write(out.decode("utf-8"))
     except Exception:
         pass
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    args = sys.argv[1:]
+    sys.exit(main(event=args[0] if args else "SessionStart", read_s=float(args[1]) if len(args) > 1 else 0.03))
