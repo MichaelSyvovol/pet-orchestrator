@@ -138,8 +138,9 @@ class CostMeter:
         return CostSummary(day, orc[0] + wrk[0], orc[1] + wrk[1], orc, wrk, models, error, updated)
 
     def today_total_usd(self) -> float:
-        s = self.summary(date.today())
-        if s.error:
+        today = date.today()
+        s = self.summary(today)
+        if s.error and (s.updated_at is None or date.fromtimestamp(s.updated_at) != today):
             raise RuntimeError(s.error)
         return s.usd
 
