@@ -18,7 +18,7 @@ from petorch.alerts import Alerts, telegram_sender
 from petorch.approvals import ApprovalQueue
 from petorch.atlas import AnimationSet, AtlasError, load_atlas
 from petorch.broker import Broker
-from petorch.config import Settings, app_dirs, hook_token, load_settings, save_setting, save_window_pos
+from petorch.config import PET_PATHS, Settings, app_dirs, hook_token, load_settings, save_setting, save_window_pos
 from petorch.costs import NPX_TIMEOUT_S
 from petorch.costwarn import CostWatch
 from petorch.dispatch import Dispatcher, git_toplevel, run_launch, run_stop
@@ -678,21 +678,31 @@ class PetApp:
             name = None
         return name if isinstance(name, str) and name else pet_id
 
+    def _custom_pet(self) -> Settings | None:
+        """The config's own pet paths, when pet_meta and pet_sheet both point outside pets/."""
+        s = load_settings(self.config_path, use_pet=False)
+        return s if all(pets.PETS_DIR not in p.parents for p in (s.pet_meta, s.pet_sheet)) else None
+
     def _refresh_pet_menu(self) -> None:
-        self.tray.set_pets([(p, self._pet_name(p)) for p in pets.bundled()], self._pet_id())
+        self.tray.set_pets([(p, self._pet_name(p)) for p in pets.bundled()], self._pet_id(),
+                           self._custom_pet() is not None)
 
     def _choose_pet(self, pet_id: str) -> None:
-        meta, sheet, extra_meta, extra_sheet = pets.paths(pet_id)
-        new = replace(self.settings, pet_meta=meta, pet_sheet=sheet, extra_meta=extra_meta, extra_sheet=extra_sheet)
+        """A bundled pet id, or "" for the custom pet set by path in config.json."""
+        if pet_id:
+            paths = pets.paths(pet_id)
+        elif (custom := self._custom_pet()) is not None:
+            paths = [getattr(custom, k) for k in PET_PATHS]
+        else:
+            return
+        new = replace(self.settings, pet=pet_id or None, **dict(zip(PET_PATHS, paths)))
         animations, errors = load_animations(new)
         if animations is None or errors:
-            self._show_message([f"Could not load {self._pet_name(pet_id)}", "; ".join(errors)], sticky=True)
+            name = self._pet_name(pet_id) if pet_id else "the custom pet"
+            self._show_message([f"Could not load {name}", "; ".join(errors)], sticky=True)
             self._refresh_pet_menu()
             return
-        saved = [save_setting(self.config_path, key, None if value is None else str(value))
-                 for key, value in (("pet_meta", meta), ("pet_sheet", sheet), ("extra_meta", extra_meta),
-                                    ("extra_sheet", extra_sheet))]
-        if not all(saved):
+        if not save_setting(self.config_path, "pet", pet_id or None):
             self._show_message(["Could not save the pet choice"], sticky=True)
             self._refresh_pet_menu()
             return

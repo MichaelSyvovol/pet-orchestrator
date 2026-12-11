@@ -149,6 +149,32 @@ def test_default_pet_paths_point_into_repo_pets():
     assert s.pet_sheet == pets.PETS_DIR / "robot" / "spritesheet-extended.png"
 
 
+def test_old_custom_pet_config_does_not_inherit_robot_extras(tmp_path):
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"pet_meta": r"D:\mine\pet.json", "pet_sheet": r"D:\mine\sheet.png"}), "utf-8")
+    s = load_settings(p)
+    assert s.pet_meta == Path(r"D:\mine\pet.json") and s.extra_meta is None and s.extra_sheet is None
+    assert s.pet is None
+    p.write_text(json.dumps({"pet_meta": r"D:\mine\pet.json", "pet_sheet": r"D:\mine\sheet.png",
+                             "extra_meta": r"D:\mine\x.json"}), "utf-8")
+    assert load_settings(p).extra_meta == Path(r"D:\mine\x.json")
+    assert load_settings(tmp_path / "none.json").extra_meta == pets.paths("robot")[2]
+
+
+def test_bundled_pet_key_overrides_path_keys(tmp_path):
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"pet": "pineapple", "pet_meta": r"D:\mine\pet.json", "pet_sheet": r"D:\mine\s.png",
+                             "extra_meta": None}), "utf-8")
+    s = load_settings(p)
+    assert s.pet == "pineapple" and (s.pet_meta, s.pet_sheet, s.extra_meta, s.extra_sheet) == pets.paths("pineapple")
+    assert load_settings(p, use_pet=False).pet_meta == Path(r"D:\mine\pet.json")
+    for bad in (1, ["robot"]):
+        p.write_text(json.dumps({"pet": bad}), "utf-8"); errors = []
+        assert load_settings(p, errors).pet is None and errors
+    p.write_text(json.dumps({"pet": "gone"}), "utf-8")
+    assert load_settings(p).pet_meta == Settings().pet_meta
+
+
 def test_test_patterns_setting(tmp_path):
     p = tmp_path / "c.json"
     p.write_text(json.dumps({"test_patterns": [r"\bmake check\b"]}), "utf-8")

@@ -3,6 +3,7 @@ import logging
 import time
 from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 from PySide6.QtCore import QPoint, Qt
@@ -373,7 +374,7 @@ def test_error_messages_are_sticky(pet_app, monkeypatch):
     assert "Could not start the Telegram chat" in popup_title(pet_app.popup)
 
 
-def test_pet_menu_lists_bundled_pets_and_saves_choice(pet_app, monkeypatch, tmp_path, fixtures):
+def test_pet_menu_names_come_from_pet_request(pet_app, monkeypatch, tmp_path, fixtures):
     root, meta = tmp_path / "pets", json.loads((fixtures / "pet_request.json").read_text("utf-8"))
     for pid, name in (("robot", "Robot Buddy"), ("fox", None)):
         (root / pid).mkdir(parents=True)
@@ -381,12 +382,58 @@ def test_pet_menu_lists_bundled_pets_and_saves_choice(pet_app, monkeypatch, tmp_
         (root / pid / "spritesheet-extended.png").write_bytes(b"")
     monkeypatch.setattr(pets, "PETS_DIR", root)
     pet_app._refresh_pet_menu()
-    acts = {a.text(): a for a in pet_app.tray.pet_menu.actions()}
-    assert list(acts) == ["fox", "Robot Buddy", "Custom (config)"] and acts["Custom (config)"].isChecked()
-    acts["Robot Buddy"].trigger()
-    saved = json.loads(pet_app.config_path.read_text("utf-8"))
-    assert saved["pet_meta"] == str(root / "robot" / "pet_request.json")
-    assert saved["pet_sheet"] == str(root / "robot" / "spritesheet-extended.png")
-    assert saved["extra_meta"] is None and saved["extra_sheet"] is None
-    acts = {a.text(): a for a in pet_app.tray.pet_menu.actions()}
-    assert acts["Robot Buddy"].isChecked() and not acts["Custom (config)"].isChecked()
+    assert [a.text() for a in pet_app.tray.pet_menu.actions()] == ["fox", "Robot Buddy", "Custom (from config)"]
+
+
+CUSTOM = "Custom (from config)"
+
+
+def _raw(pet_app) -> dict:
+    return json.loads(pet_app.config_path.read_text("utf-8"))
+
+
+def _pet_actions(pet_app) -> dict:
+    pet_app._refresh_pet_menu()
+    return {a.text(): a for a in pet_app.tray.pet_menu.actions()}
+
+
+def _custom_pet(pet_app, tmp_path) -> Path:
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    for f in ("pet_request.json", "spritesheet-extended.png"):
+        (mine / f).write_bytes((pets.PETS_DIR / "robot" / f).read_bytes())
+    pet_app.config_path.write_text(json.dumps({**_raw(pet_app), "pet_meta": str(mine / "pet_request.json"),
+                                               "pet_sheet": str(mine / "spritesheet-extended.png")}), "utf-8")
+    return mine
+
+
+def test_choosing_a_bundled_pet_saves_only_the_pet_key(pet_app, tmp_path):
+    _custom_pet(pet_app, tmp_path)
+    before = _raw(pet_app)
+    acts = _pet_actions(pet_app)
+    assert list(acts) == ["Pip", "Rivet", CUSTOM] and acts[CUSTOM].isChecked() and acts[CUSTOM].isEnabled()
+    acts["Pip"].trigger()
+    assert _raw(pet_app) == {**before, "pet": "pineapple"}
+    assert pet_app.settings.pet == "pineapple" and pet_app.settings.pet_meta == pets.paths("pineapple")[0]
+    acts = _pet_actions(pet_app)
+    assert acts["Pip"].isChecked() and not acts[CUSTOM].isChecked()
+
+
+def test_custom_entry_restores_config_paths(pet_app, tmp_path):
+    mine = _custom_pet(pet_app, tmp_path)
+    _pet_actions(pet_app)["Rivet"].trigger()
+    assert pet_app.settings.pet_meta == pets.paths("robot")[0] and pet_app.settings.extra_meta is not None
+    _pet_actions(pet_app)[CUSTOM].trigger()
+    s = pet_app.settings
+    assert _raw(pet_app)["pet"] is None and s.pet is None
+    assert (s.pet_meta, s.pet_sheet, s.extra_meta, s.extra_sheet) == (
+        mine / "pet_request.json", mine / "spritesheet-extended.png", None, None)
+    assert _pet_actions(pet_app)[CUSTOM].isChecked()
+
+
+def test_custom_entry_hidden_without_custom_paths(pet_app):
+    pet_app.config_path.write_text(json.dumps({"port": 0}), "utf-8")
+    assert list(_pet_actions(pet_app)) == ["Pip", "Rivet"]
+    robot = pets.paths("robot")
+    pet_app.config_path.write_text(json.dumps({"pet_meta": str(robot[0]), "pet_sheet": str(robot[1])}), "utf-8")
+    assert CUSTOM not in _pet_actions(pet_app)

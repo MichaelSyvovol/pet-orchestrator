@@ -58,6 +58,7 @@ class Settings:
     test_patterns: tuple[str, ...] = DEFAULT_TEST_PATTERNS
     quiet_apps: tuple[str, ...] = DEFAULT_QUIET_APPS
     blocked_quiet_hours: float = 2.0
+    pet: str | None = None
 
 
 def _num(v):
@@ -100,7 +101,8 @@ def _patterns(v):
     return isinstance(v, list) and 1 <= len(v) <= 50 and all(isinstance(p, str) and _compiles(p) for p in v)
 
 
-_PATH_FIELDS = {"pet_meta", "pet_sheet", "extra_meta", "extra_sheet"}
+PET_PATHS = ("pet_meta", "pet_sheet", "extra_meta", "extra_sheet")
+_PATH_FIELDS = set(PET_PATHS)
 _CHECKS = {
     "pet_meta": lambda v: isinstance(v, str),
     "pet_sheet": lambda v: isinstance(v, str),
@@ -126,10 +128,12 @@ _CHECKS = {
     "test_patterns": _patterns,
     "quiet_apps": lambda v: isinstance(v, list) and all(isinstance(a, str) for a in v),
     "blocked_quiet_hours": lambda v: _num(v) and v >= 0,
+    "pet": lambda v: v is None or isinstance(v, str),
 }
 
 
-def load_settings(path: Path, errors: list[str] | None = None) -> Settings:
+def load_settings(path: Path, errors: list[str] | None = None, use_pet: bool = True) -> Settings:
+    """`use_pet=False` keeps the config's own pet paths even when `pet` names a bundled pet."""
     def bad(message: str) -> None:
         log.error("bad settings %s: %s", path, SettingsError(message))
         if errors is not None:
@@ -159,6 +163,10 @@ def load_settings(path: Path, errors: list[str] | None = None) -> Settings:
         elif k == "approval_timeout_s":
             v = min(max(v, 30), 3000)
         kw[k] = v
+    if use_pet and kw.get("pet") in pets.bundled():
+        kw.update(zip(PET_PATHS, pets.paths(kw["pet"])))
+    elif raw.keys() & {"pet_meta", "pet_sheet"} and not raw.keys() & {"extra_meta", "extra_sheet"}:
+        kw["extra_meta"] = kw["extra_sheet"] = None  # an old custom pet must not get the robot's extra rows
     return Settings(**kw)
 
 

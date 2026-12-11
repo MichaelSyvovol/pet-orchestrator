@@ -30,20 +30,17 @@ class Tray(QSystemTrayIcon):
         self.setContextMenu(self.menu)
         self.setToolTip(TITLE)
 
-    def set_pets(self, pets: list[tuple[str, str]], current: str | None) -> None:
-        """Bundled pets as (id, name) with `current` checked; "Custom (config)" is checked when `current` is None."""
+    def set_pets(self, pets: list[tuple[str, str]], current: str | None, custom: bool = False) -> None:
+        """Bundled pets as (id, name) with `current` checked. With `custom`, "Custom (from config)" follows; it is
+        checked when `current` is None and emits `pet_chosen("")`."""
         self.pet_menu.clear()
         group = QActionGroup(self.pet_menu)
-        for pet_id, name in pets:
+        for pet_id, name in pets + ([("", "Custom (from config)")] if custom else []):
             a = self.pet_menu.addAction(name)
             a.setCheckable(True)
-            a.setChecked(pet_id == current)
+            a.setChecked(pet_id == (current or ""))
             group.addAction(a)
             a.triggered.connect(lambda _=False, pet_id=pet_id: self.pet_chosen.emit(pet_id))
-        custom = self.pet_menu.addAction("Custom (config)")
-        custom.setCheckable(True)
-        custom.setChecked(current is None)
-        custom.setEnabled(False)
 
     def set_telegram(self, running: bool, starting: bool = False) -> None:
         self.tg_action.setText("Telegram chat: running" if running
