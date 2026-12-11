@@ -30,6 +30,11 @@ def _is_key(v: int, key, tolerance: int) -> bool:
 
 def split_strip(strip: QImage, frames: int, key: tuple[int, int, int] = KEY, tolerance: int = 60) -> list[QImage]:
     """Key the background to alpha, split the strip into `frames` poses at column gaps, trim each."""
+    return [img for img, _ in split_strip_lifts(strip, frames, key, tolerance)]
+
+
+def split_strip_lifts(strip: QImage, frames: int, key: tuple[int, int, int] = KEY, tolerance: int = 60) -> list[tuple[QImage, int]]:
+    """Like split_strip, plus each pose's lift: source pixels between its bottom and the lowest pose bottom."""
     img = strip.convertToFormat(QImage.Format_ARGB32)
     w, h = img.width(), img.height()
     px = list(_pixels(img))
@@ -57,13 +62,14 @@ def split_strip(strip: QImage, frames: int, key: tuple[int, int, int] = KEY, tol
     if len(runs) != frames:
         raise ValueError(f"found {len(runs)} poses, expected {frames}")
     keyed = _from_pixels(px, w, h)
-    out = []
+    out, bottoms = [], []
     for x0, x1 in runs:
         part = keyed.copy(QRect(x0, 0, x1 - x0, h))
         pw, pp = part.width(), _pixels(part)
         rows = [y for y in range(h) if any(v >> 24 for v in pp[y * pw:(y + 1) * pw])]
         out.append(part.copy(QRect(0, rows[0], pw, rows[-1] - rows[0] + 1)))
-    return out
+        bottoms.append(rows[-1] + 1)
+    return [(img, max(bottoms) - b) for img, b in zip(out, bottoms)]
 
 
 def place_in_cell(frame: QImage, cell: tuple[int, int], baseline_px: int) -> QImage:
@@ -91,6 +97,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--cell", default="192x208")
     ap.add_argument("--baseline", type=int, default=192, help="y of the feet inside the cell")
+    ap.add_argument("--scale", type=float, help="fixed scale for this row; pass the same value for every row of the pet")
     ap.add_argument("--margin", type=int, default=18, help="minimum empty pixels left and right")
     a = ap.parse_args(argv)
     cw, ch = _parse_cell(a.cell)
@@ -99,23 +106,30 @@ def main(argv=None) -> int:
         print(f"cannot read {a.strip}", file=sys.stderr)
         return 1
     try:
-        poses = split_strip(strip, a.frames)
+        poses = split_strip_lifts(strip, a.frames)
     except ValueError as e:
         print(f"{a.strip}: {e}", file=sys.stderr)
         return 1
-    # one shared scale for the whole row keeps size consistent between frames
-    scale = min(1.0, (cw - 2 * a.margin) / max(p.width() for p in poses), (a.baseline - 8) / max(p.height() for p in poses))
+    # lift keeps airborne poses (jump, celebrate) above the baseline; one scale keeps size equal between frames
+    auto = min(1.0, (cw - 2 * a.margin) / max(p.width() for p, _ in poses),
+               (a.baseline - 8) / max(p.height() + lift for p, lift in poses))
+    scale = a.scale or auto
     row = QImage(cw * len(poses), ch, QImage.Format_ARGB32)
     row.fill(0)
     painter = QPainter(row)
-    for i, pose in enumerate(poses):
-        if scale < 1.0:
-            pose = pose.scaled(max(1, round(pose.width() * scale)), max(1, round(pose.height() * scale)),
-                               Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        painter.drawImage(i * cw, 0, place_in_cell(pose, (cw, ch), a.baseline))
-    painter.end()
+    try:
+        for i, (pose, lift) in enumerate(poses):
+            if scale != 1.0:
+                pose = pose.scaled(max(1, round(pose.width() * scale)), max(1, round(pose.height() * scale)),
+                                   Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            painter.drawImage(i * cw, 0, place_in_cell(pose, (cw, ch), a.baseline - round(lift * scale)))
+    except ValueError as e:
+        print(f"{a.strip}: {e}; lower --scale", file=sys.stderr)
+        return 1
+    finally:
+        painter.end()
     row.save(str(a.out))
-    print(f"{a.out}: {len(poses)} frames, scale {scale:.3f}")
+    print(f"{a.out}: {len(poses)} frames, scale {scale:.3f} (auto-fit would be {auto:.3f})")
     return 0
 
 

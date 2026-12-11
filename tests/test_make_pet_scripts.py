@@ -134,3 +134,36 @@ def test_validate_accepts_good_and_reports_each_problem(tmp_path):
     req, sheet = write_atlas(tmp_path)
     req.write_text("{}", "utf-8")
     assert validate.check(req, sheet)
+
+
+def run_extract(tmp_path, name, rects, *extra):
+    strip = canvas(300, 100, MAGENTA)
+    for r in rects:
+        rect(strip, *r)
+    src, out = tmp_path / f"{name}-strip.png", tmp_path / f"{name}.png"
+    strip.save(str(src))
+    assert extract.main([str(src), "--frames", str(len(rects)), "--out", str(out), "--cell", "100x100", "--baseline", "90",
+                         "--margin", "5", *extra]) == 0
+    return QImage(str(out))
+
+
+def opaque_rows(img, x0, x1):
+    ys = [y for y in range(img.height()) if any(alpha(img, x, y) for x in range(x0, x1))]
+    return ys[0], ys[-1]
+
+
+def test_extract_keeps_jump_height_above_baseline(tmp_path):
+    # pose 2 is airborne: its bottom is 30 px above the grounded poses
+    row = run_extract(tmp_path, "jump", [(10, 40, 20, 50), (110, 10, 20, 50), (210, 40, 20, 50)], "--scale", "1")
+    assert opaque_rows(row, 0, 100)[1] == 89
+    assert opaque_rows(row, 100, 200)[1] == 59
+
+
+def test_extract_shared_scale_across_rows(tmp_path):
+    narrow = run_extract(tmp_path, "narrow", [(10, 20, 20, 60), (110, 20, 20, 60)], "--scale", "0.5")
+    wide = run_extract(tmp_path, "wide", [(10, 20, 90, 60), (110, 20, 20, 60)], "--scale", "0.5")
+    h = lambda img: opaque_rows(img, 100, 200)
+    assert h(narrow) == h(wide)
+    # without a fixed scale the wide pose forces a smaller one
+    auto = run_extract(tmp_path, "auto", [(10, 20, 90, 60), (110, 20, 20, 60)])
+    assert h(auto) != h(wide)
