@@ -119,7 +119,7 @@ class PetApp:
         self.errors: list[str] = []
         self.settings = load_settings(self.config_path, self.errors)
         s = self.settings
-        self.table, self.approvals = SessionTable(), ApprovalQueue()
+        self.table, self.approvals = SessionTable(dirs.data_dir / "blocked.json"), ApprovalQueue()
         self.history = History(dirs.data_dir, s.history_days)
         try:
             self.history.prune()

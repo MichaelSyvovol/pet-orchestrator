@@ -148,3 +148,45 @@ def test_unknown_agent_state_keeps_previous_status():
     assert t.get("a").status == "busy" and t.get("a").last_event_at == 1
     t.apply_agents([{"sessionId": "n", "kind": "background", "state": "weird"}], now=3)
     assert t.get("n").status == "idle"
+
+
+# --- blocked since: survives a pet restart ---
+
+def _blocked(sid="s1", state="blocked"):
+    return [{"sessionId": sid, "kind": "interactive", "pid": 1, "state": state}]
+
+
+def test_stored_blocked_time_survives_a_fresh_table(tmp_path):
+    from petorch.approvals import ApprovalQueue
+    from petorch.inbox import build_inbox_items
+    from petorch.notify import split
+    store, now = tmp_path / "blocked.json", 100_000.0
+    store.write_text(json.dumps({"s1": now - 3 * 3600}), "utf-8")
+    t = SessionTable(store)
+    t.apply_agents(_blocked(), now)
+    assert t.get("s1").last_event_at == now - 3 * 3600
+    items = build_inbox_items(t, ApprovalQueue(), now)
+    assert [i.kind for i in items] == ["blocked"] and split(items, now, 2.0) == ([], [])
+
+
+def test_newly_blocked_session_is_stored_and_pruned_on_unblock(tmp_path):
+    store = tmp_path / "sub" / "blocked.json"
+    t = SessionTable(store)
+    t.apply_agents(_blocked("s1") + _blocked("s2", "working"), 50.0)
+    assert json.loads(store.read_text("utf-8")) == {"s1": 50.0}
+    mtime = store.stat().st_mtime_ns
+    t.apply_agents(_blocked("s1") + _blocked("s2", "working"), 60.0)
+    assert store.stat().st_mtime_ns == mtime and t.get("s1").last_event_at == 50.0
+    t.apply_agents(_blocked("s1", "working") + _blocked("s2"), 70.0)
+    assert json.loads(store.read_text("utf-8")) == {"s2": 70.0}
+    t.apply_agents([], 200.0)
+    assert json.loads(store.read_text("utf-8")) == {}
+
+
+def test_corrupt_blocked_store_is_tolerated(tmp_path):
+    store = tmp_path / "blocked.json"
+    for bad in ("{oops", "[1]", '{"s1": "yesterday"}'):
+        store.write_text(bad, "utf-8")
+        t = SessionTable(store)
+        t.apply_agents(_blocked(), 5.0)
+        assert t.get("s1").last_event_at == 5.0 and json.loads(store.read_text("utf-8")) == {"s1": 5.0}

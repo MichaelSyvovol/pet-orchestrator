@@ -381,6 +381,12 @@ def test_old_blocked_session_does_not_pop(pet_app):
     assert pet_app.popup.current() is None and pet_app.pet.sprite._badge == 0 and pet_app.panel.item_count() == 0
 
 
+def test_blocked_times_are_kept_in_the_data_dir(pet_app, tmp_path):
+    pet_app._apply_poll([{"sessionId": "s1", "kind": "interactive", "pid": 1, "state": "blocked"}], None)
+    stored = json.loads((tmp_path / "local" / "pet-orchestrator" / "blocked.json").read_text("utf-8"))
+    assert list(stored) == ["s1"]
+
+
 def test_dismiss_from_panel_hides_item(pet_app):
     pet_app.table.apply_hook(HookEvent("StopFailure", "s1", "x", {}, time.time()))
     pet_app.refresh()
