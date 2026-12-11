@@ -42,6 +42,8 @@ def test_display_path_relative_and_root_empty():
     assert display_path(r"D:\work\apps\pet-orchestrator") == r"apps\pet-orchestrator"
     assert display_path(r"d:\WORK") == ""
     assert display_path(r"E:\other") == r"E:\other"
+    assert display_path(r"E:\deep\down\proj\api") == r"proj\api"
+    assert display_path("") == ""
 
 
 def test_timeouts():

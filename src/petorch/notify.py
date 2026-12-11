@@ -33,7 +33,8 @@ def display_path(cwd: str, root: Path = WORK_ROOT) -> str:
         rel = str(PureWindowsPath(cwd).relative_to(PureWindowsPath(str(root))))
         return "" if rel == "." else rel
     except ValueError:
-        return cwd
+        parts = PureWindowsPath(cwd).parts
+        return str(PureWindowsPath(*parts[-2:])) if len(parts) > 2 else cwd
 
 
 def timeout_s(item: InboxItem) -> float:

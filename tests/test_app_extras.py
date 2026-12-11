@@ -392,11 +392,14 @@ def test_digest_feeds_chat_handoff_and_quiet_inbox(calm_app, monkeypatch, quiet)
     text = pet_app.chat.digest_provider()
     assert text.startswith("Good morning\nFinished:")
     digests = [i for i in pet_app.current_items() if i.kind == "digest"]
-    assert len(digests) == (1 if quiet else 0)
-    if quiet:
-        assert digests[0].title == "Good morning" and digests[0].detail == text.split("\n", 1)[1]
-        pet_app._digest_day = date(2000, 1, 1); pet_app.refresh()
-        assert not any(i.kind == "digest" for i in pet_app.current_items())
+    assert len(digests) == 1 and digests[0].title == "Good morning" and digests[0].detail == text.split("\n", 1)[1]
+    assert pet_app.panel.row_text(pet_app.panel.item_count() - 1) == "Good morning"
+    if not quiet:  # shown once as the morning message, never popped again as an item
+        assert popup_title(pet_app.popup) == "Good morning"
+        pet_app.popup.hide_now(); pet_app._popup_closed()
+        assert not pet_app.popup.isVisible()
+    pet_app._digest_day = date(2000, 1, 1); pet_app.refresh()
+    assert not any(i.kind == "digest" for i in pet_app.current_items())
 
 
 def test_telegram_autostart_does_not_wait_for_cost(pet_app):

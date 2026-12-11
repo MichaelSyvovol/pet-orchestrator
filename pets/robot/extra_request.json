@@ -2,5 +2,5 @@
  "rows": [
   {"state": "raise-left-paw", "row": 0, "frames": 6, "purpose": "raises the paw on the viewer's left and holds it up, palm out"},
   {"state": "raise-right-paw", "row": 1, "frames": 6, "purpose": "raises the paw on the viewer's right and holds it up, palm out"},
-  {"state": "sleep", "row": 2, "frames": 6, "purpose": "eyes closed, slow breathing loop, small Zz"},
+  {"state": "sleep", "row": 2, "frames": 6, "purpose": "eyes closed, slow breathing loop"},
   {"state": "celebrate", "row": 3, "frames": 8, "purpose": "joyful jump with both arms up; no confetti drawn in the art"}]}

@@ -311,6 +311,29 @@ def test_idle_hides_popup_and_only_the_approval_returns(pet_app, monkeypatch):
     assert pet_app.popup.current().kind == "approval"
 
 
+def test_message_cap_evicts_transient_before_sticky(pet_app, monkeypatch):
+    monkeypatch.setattr(app_mod, "foreground_exe", lambda: "Code.exe")
+    pet_app._show_message(["Could not start voice typing."], sticky=True)
+    for text in ("one", "two", "three"):
+        pet_app._show_message([text])
+    assert [m[0][0] for m in pet_app._pending_msgs] == ["Could not start voice typing.", "two", "three"]
+    for text in ("e2", "e3", "e4"):
+        pet_app._show_message([text], sticky=True)
+    assert [m[0][0] for m in pet_app._pending_msgs] == ["e2", "e3", "e4"]
+
+
+def test_gate_brings_back_only_sticky_messages(pet_app, monkeypatch):
+    for sticky, text in ((False, "Stopping w1…"), (True, "Could not start voice typing.")):
+        pet_app._show_message([text], sticky=sticky)
+        assert popup_title(pet_app.popup) == text
+        monkeypatch.setattr(app_mod, "foreground_exe", lambda: "Code.exe")
+        pet_app._focus_tick()
+        assert not pet_app.popup.isVisible()
+        monkeypatch.setattr(app_mod, "foreground_exe", lambda: "chrome.exe")
+        pet_app._focus_tick()
+        assert pet_app.popup.isVisible() == sticky
+
+
 def test_tg_autostart_error_survives_quiet_app(pet_app, monkeypatch):
     monkeypatch.setattr(app_mod, "foreground_exe", lambda: "Code.exe")
     monkeypatch.setattr(app_mod, "tg_launch", lambda model, **kw: False)

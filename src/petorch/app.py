@@ -535,10 +535,10 @@ class PetApp:
         except OSError as e:
             log.warning("digest history append failed: %s", type(e).__name__)
         self._digest_text = "\n".join(lines)
-        if self.quiet:
-            self._digest_day = today
-            self.digest_item = InboxItem("digest", "", lines[0], "\n".join(lines[1:]), time.time())
-        else:
+        self._digest_day = today
+        self.digest_item = InboxItem("digest", "", lines[0], "\n".join(lines[1:]), time.time())
+        if not self.quiet:
+            self.queue.mark_shown(self.digest_item)  # it pops as the morning message below, not again as an item
             self.transient.show("waving", WAVE_S)
             self._show_message(lines)
             self._refresh_after(WAVE_S)
@@ -552,15 +552,20 @@ class PetApp:
         if len(lines) == 1 and len(lines[0]) > 40 and (m := re.search(r"[:;.] ", lines[0])):
             lines = [lines[0][:m.start()], lines[0][m.end():]]
         self._pending_msgs = [x for x in self._pending_msgs if x[0] != lines] + [(lines, sticky)]
-        del self._pending_msgs[:-3]
+        self._cap_msgs()
         self._pop(self._visible)
 
+    def _cap_msgs(self) -> None:
+        """At most 3 waiting messages; the oldest transient one goes first, a sticky error only when all are sticky."""
+        while len(self._pending_msgs) > 3:
+            self._pending_msgs.remove(next((x for x in self._pending_msgs if not x[1]), self._pending_msgs[0]))
+
     def _requeue_msg(self) -> None:
-        """The message on screen goes back to the front of the queue (hidden by focus or replaced by an approval)."""
+        """The message on screen goes back to the front of the queue (hidden by the gate or replaced by an approval)."""
         if self._msg_up is not None:
             lines, sticky = self._msg_up
             self._pending_msgs = [(lines, sticky)] + [x for x in self._pending_msgs if x[0] != lines]
-            del self._pending_msgs[3:]
+            self._cap_msgs()
             self._msg_up = None
 
     def refresh(self) -> None:
@@ -630,7 +635,8 @@ class PetApp:
             if self._gate_on:
                 if cur is not None and cur.kind in DECIDABLE:
                     self.queue.unmark(cur)  # pops again after the owner leaves the quiet app or comes back
-                self._requeue_msg()
+                if self._msg_up is not None and self._msg_up[1]:
+                    self._requeue_msg()  # a sticky error comes back; a transient message has had its turn
             self.popup.hide_now()
             self._msg_up, cur = None, None
         if self._gate_on:

@@ -24,7 +24,7 @@
       "state": "sleep",
       "row": 2,
       "frames": 6,
-      "purpose": "eyes closed, slow breathing loop, small Zz"
+      "purpose": "eyes closed, slow breathing loop"
     },
     {
       "state": "celebrate",
