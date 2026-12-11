@@ -122,6 +122,32 @@ def test_save_setting_keeps_other_keys(tmp_path):
     p.write_text("{bad", "utf-8"); assert not save_setting(p, "worker_cap", 5) and p.read_text("utf-8") == "{bad"
 
 
+def test_quiet_apps_default_and_override(tmp_path):
+    p = tmp_path / "c.json"
+    d = load_settings(p)
+    assert "Code.exe" in d.quiet_apps and "alacritty.exe" in d.quiet_apps and len(d.quiet_apps) == 13
+    p.write_text(json.dumps({"quiet_apps": ["a.exe"]}), "utf-8")
+    assert load_settings(p).quiet_apps == ("a.exe",)
+    p.write_text(json.dumps({"quiet_apps": "a.exe"}), "utf-8"); errors = []
+    assert load_settings(p, errors).quiet_apps == d.quiet_apps and errors
+
+
+def test_blocked_quiet_hours_validated(tmp_path):
+    p = tmp_path / "c.json"
+    assert Settings().blocked_quiet_hours == 2.0
+    p.write_text(json.dumps({"blocked_quiet_hours": 0.5}), "utf-8")
+    assert load_settings(p).blocked_quiet_hours == 0.5
+    for bad in (-1, "2"):
+        p.write_text(json.dumps({"blocked_quiet_hours": bad}), "utf-8"); errors = []
+        assert load_settings(p, errors).blocked_quiet_hours == 2.0 and errors
+
+
+def test_default_pet_paths_point_into_repo_pets():
+    s = Settings()
+    assert str(s.pet_meta).endswith(r"pets\robot\pet_request.json")
+    assert str(s.pet_sheet).endswith(r"pets\robot\spritesheet-extended.png")
+
+
 def test_test_patterns_setting(tmp_path):
     p = tmp_path / "c.json"
     p.write_text(json.dumps({"test_patterns": [r"\bmake check\b"]}), "utf-8")
