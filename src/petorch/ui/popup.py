@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QLabel, QPushButton,
 
 from petorch.inbox import InboxItem
 from petorch.ui import theme
+from petorch.ui.cards import elide_lines
 from petorch.ui.theme import COLORS, KIND_COLOR
 
 GUARD_MS = 400
@@ -25,18 +26,18 @@ def breakable(text: str) -> str:
 
 
 class _Line(QLabel):
-    """One plain-text line elided to its width (full text in the tooltip), or wrapped when `wrap`."""
+    """Plain text elided to its width on `max_lines` lines (full text in the tooltip), or fully wrapped when `wrap`."""
 
     def __init__(self, px: int, weight: QFont.Weight, color: str):
         super().__init__()
-        self._full = ""
+        self._full, self._max_lines = "", 1
         self.setTextFormat(Qt.PlainText)
         self.setFont(theme.font(px, weight))
         self.setStyleSheet(f"color: {color}; background: transparent;")
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
 
-    def set_full(self, text: str, wrap: bool = False) -> None:
-        self._full = text
+    def set_full(self, text: str, wrap: bool = False, max_lines: int = 1) -> None:
+        self._full, self._max_lines = text, max_lines
         self.setWordWrap(wrap)
         self._fit()
 
@@ -49,10 +50,10 @@ class _Line(QLabel):
             self.setText(breakable(self._full))
             self.setToolTip("")
             return
-        flat = " ".join(self._full.split())
-        shown = self.fontMetrics().elidedText(flat, Qt.ElideRight, max(1, self.width()))
+        shown = elide_lines(self._full, self.font(), self.width(), self._max_lines)
         self.setText(shown)
-        self.setToolTip("" if shown == flat else QtGui.Qt.convertFromPlainText(self._full, Qt.WhiteSpaceNormal))
+        cut = "".join(shown.split()) != "".join(self._full.split())
+        self.setToolTip(QtGui.Qt.convertFromPlainText(self._full, Qt.WhiteSpaceNormal) if cut else "")
 
 
 class _CloseButton(QAbstractButton):
@@ -106,6 +107,7 @@ class SpeechBubble(QWidget):
         self.setStyleSheet(self._qss())
 
         self._title = _Line(theme.BODY_PX, QFont.DemiBold, COLORS["text"])
+        self._title.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self._detail = _Line(theme.SECONDARY_PX, QFont.Normal, COLORS["secondary"])
         self._more = QPushButton()
         self._more.setObjectName("chip")
@@ -125,8 +127,8 @@ class SpeechBubble(QWidget):
         top = QHBoxLayout()
         top.setSpacing(6)
         top.addWidget(self._title, 1)
-        top.addWidget(self._more, 0, Qt.AlignVCenter)
-        top.addWidget(self._close, 0, Qt.AlignVCenter)
+        top.addWidget(self._more, 0, Qt.AlignTop)
+        top.addWidget(self._close, 0, Qt.AlignTop)
         self._lay.addLayout(top)
         detail_row = QHBoxLayout()
         detail_row.setContentsMargins(0, 0, PAD_L - PAD_R, 0)
@@ -183,7 +185,7 @@ QPushButton#chip:hover {{ background: #4a4a4a; }}
         same = item == self._item and self.isVisible() and not self._fading()
         self._item, self._message, self._sticky = item, False, False
         self._stripe = KIND_COLOR.get(item.kind, COLORS["dim"])
-        self._title.set_full(item.title)
+        self._title.set_full(item.title, max_lines=3 if item.kind in DECIDABLE else 1)
         self._detail.set_full(item.detail)
         self._detail.setVisible(bool(item.detail))
         decidable = item.kind in DECIDABLE and bool(item.request_id)
@@ -308,8 +310,10 @@ QPushButton#chip:hover {{ background: #4a4a4a; }}
         self._timeout_ms = timeout_ms
         self._place(anchor, area)
         if not self.isVisible():
+            # placed again once shown (transparent): children of a hidden window keep stale size hints
             self.setWindowOpacity(0.0)
             self.show()
+            self._place(anchor, area)
             self._fade_in_anim.setStartValue(0.0)
             self._fade_in_anim.start()
         else:
@@ -322,6 +326,10 @@ QPushButton#chip:hover {{ background: #4a4a4a; }}
 
     def _place(self, anchor: QRect, area: QRect) -> None:
         self._set_margins(False)
+        self._lay.activate()  # gives the labels their real width, so the wrapped title is measured right
+        for label in (self._title, self._detail):
+            label._fit()
+        self._lay.invalidate()
         h = self._lay.totalHeightForWidth(self.width()) if self._lay.hasHeightForWidth() \
             else self._lay.totalSizeHint().height()
         self.setFixedHeight(h)

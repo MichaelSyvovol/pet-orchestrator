@@ -158,3 +158,22 @@ def test_show_message_resets_done(app):
     assert b._done
     b.show_message(["Good morning"], False, PET, AREA)
     assert not b._done
+
+
+def test_popup_shows_long_command_on_three_lines_inside_area(app):
+    cmd = " ".join(f"arg{i}" for i in range(60))
+    b = _bubble()
+    b.show_item(_item("finished", "short", rid=None), 0, 5, PET, AREA)
+    one_line = b.height()
+    for anchor in (PET, QRect(900, 0, 96, 104), QRect(1824, 976, 96, 104)):
+        fresh = _bubble()
+        fresh.show_item(_item(title=cmd), 2, 15, anchor, AREA)
+        assert fresh.title_label().height() >= fresh.title_label().sizeHint().height()
+        fresh.hide_now()
+        b.show_item(_item(title=cmd), 2, 15, anchor, AREA)
+        lines = b.title_text().split("\n")
+        assert len(lines) == 3 and lines[-1].endswith("…") and b.title_label().toolTip()
+        assert cmd.replace(" ", "").startswith("".join(lines).replace(" ", "").rstrip("…"))
+        assert b.height() > one_line and AREA.contains(b.frameGeometry())
+    b.show_item(_item("failed", cmd, rid=None), 0, 5, PET, AREA)
+    assert "\n" not in b.title_text()

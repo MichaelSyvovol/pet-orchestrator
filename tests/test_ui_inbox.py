@@ -126,14 +126,36 @@ def test_html_not_rendered(app):
 
 
 def test_long_title_elided_with_plain_tooltip(app):
-    cmd = "<b>git push</b> " + " ".join(f"arg{i}" for i in range(60))
+    title = "<b>boom</b> " + " ".join(f"arg{i}" for i in range(60))
     p = InboxPanel(guard_ms=0)
-    p.set_items([InboxItem("approval", "s1", cmd, "", 1.0, "r1")])
-    title = p._item_rows[0].title
-    assert p.row_text(0) == cmd and title.text().endswith("…")
-    doc = QTextDocument()
-    doc.setHtml(title.toolTip())
-    assert doc.toPlainText() == cmd
+    p.set_items([InboxItem("failed", "s1", title, "", 1.0)])
+    p.show()
+    QApplication.processEvents()
+    try:
+        label = p._item_rows[0].title
+        assert p.row_text(0) == title and label.text().endswith("…") and "\n" not in label.text()
+        doc = QTextDocument()
+        doc.setHtml(label.toolTip())
+        assert doc.toPlainText() == title
+    finally:
+        p.hide()
+
+
+def test_long_command_fully_visible_on_approval_card(app):
+    cmd = " ".join(f"arg{i}" for i in range(60))
+    p = InboxPanel(guard_ms=0)
+    p.set_items([InboxItem("approval", "s1", cmd, "", 1.0, "r1"), InboxItem("overcap", "", cmd, "", 2.0, "w1")])
+    p.show()
+    QApplication.processEvents()
+    try:
+        for i in range(2):
+            lines = p._item_rows[i].title.text().split("\n")
+            assert len(lines) == 4 and lines[-1].endswith("…")
+            assert cmd.replace(" ", "").startswith("".join(lines).replace(" ", "").rstrip("…"))
+            assert len("".join(lines[:3])) > 2 * len(lines[3])
+            assert p._item_rows[i].title.toolTip()
+    finally:
+        p.hide()
 
 
 def test_inbox_row_click_and_buttons(app):
@@ -249,9 +271,79 @@ def test_two_press_stop_emits_once_and_reverts(app):
     p.stop_button(0).click()
     p.set_sessions([_bg(at=1.0), Session("s2", "fg", "c", "interactive", 5, None, "busy", 0.0)])
     assert p.stop_button(0).text() == "Press again to stop"
+    assert ":focus" in p.stop_button(0).styleSheet()
     p.stop_button(0).click()
     p.stop_button(0).click()
     assert got == ["b1"] and not p.stop_button(0).isEnabled()
+
+
+def test_stopping_reverts_when_session_is_still_listed(app):
+    p = InboxPanel(arm_ms=5000, stopping_ms=80)
+    got = []
+    p.stop_session.connect(got.append)
+    p.set_sessions([_bg()])
+    p.stop_button(0).click()
+    p.stop_button(0).click()
+    assert p.stop_button(0).text() == "Stopping…" and not p.stop_button(0).isEnabled()
+    assert _wait_for(lambda: p.stop_button(0).isEnabled(), 2000) and p.stop_button(0).text() == "Stop"
+    p.stop_button(0).click()
+    p.stop_button(0).click()
+    assert got == ["b1", "b1"]
+
+
+def _active(p):
+    p.show()
+    p.activateWindow()
+    QTest.qWaitForWindowActive(p)
+    QApplication.processEvents()
+
+
+def _bar(p, page):
+    return page.parentWidget().parentWidget().verticalScrollBar()
+
+
+def test_focus_and_scroll_survive_session_refresh(app):
+    p = InboxPanel()
+    p.resize(380, 300)
+    p.show_tab("sessions")
+    p.set_sessions([_bg(f"s{i}", f"n{i}", bg=f"b{i}") for i in range(12)])
+    _active(p)
+    try:
+        bar = _bar(p, p._sessions)
+        bar.setValue(bar.maximum() // 2)
+        p.stop_button(6).setFocus(Qt.TabFocusReason)
+        value = bar.value()
+        assert value > 0 and p.focusWidget() is p.stop_button(6)
+        p.set_sessions([_bg(f"s{i}", f"n{i}", bg=f"b{i}", at=5.0 if i == 6 else 0.0) for i in range(12)])
+        QApplication.processEvents()
+        assert p.focusWidget() is p.stop_button(6) and bar.value() == value
+    finally:
+        p.hide()
+
+
+def test_focus_and_scroll_survive_inbox_refresh(app):
+    items = [InboxItem("finished", f"s{i}", f"t{i}", "", 100.0 - i) for i in range(12)]
+    p = InboxPanel(guard_ms=60)
+    p.resize(380, 300)
+    p.set_items(items, now=100.0)
+    _active(p)
+    try:
+        bar = _bar(p, p._inbox)
+        bar.setValue(bar.maximum() // 2)
+        p._item_rows[6].open.setFocus(Qt.TabFocusReason)
+        value = bar.value()
+        p.set_items(items + [InboxItem("finished", "s99", "old", "", 1.0)], now=100.0)
+        QApplication.processEvents()
+        assert p.focusWidget() is p._item_rows[6].open and bar.value() == value
+        approval = InboxItem("approval", "a", "cmd", "", 1.0, "r1")
+        p.set_items([approval] + items, now=100.0)
+        assert _wait_for(lambda: p.accept_button(0).isEnabled(), 2000)
+        p.accept_button(0).setFocus(Qt.TabFocusReason)
+        p.set_items([approval] + items[:5], now=100.0)
+        assert not p.accept_button(0).isEnabled()
+        assert _wait_for(lambda: p.focusWidget() is p.accept_button(0), 2000)
+    finally:
+        p.hide()
 
 
 # --- Bubble (ui/bubble.py goes away in task 6; its tests go with it) ---

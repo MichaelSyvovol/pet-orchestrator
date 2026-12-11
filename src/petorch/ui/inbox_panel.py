@@ -15,6 +15,8 @@ from petorch.ui.theme import COLORS
 
 GUARD_MS = 400
 ARM_MS = 3000
+STOPPING_MS = 10_000
+_ROLES = ("accept", "skip", "cancel", "check", "open", "dismiss", "stop")
 BLOCKED_QUIET_HOURS = 2.0
 _TABS = ("inbox", "sessions")
 
@@ -51,7 +53,8 @@ class InboxPanel(QWidget):
     dismissed = Signal(object)
     stop_session = Signal(str)
 
-    def __init__(self, clock=time.time, guard_ms: int = GUARD_MS, arm_ms: int = ARM_MS, parent=None):
+    def __init__(self, clock=time.time, guard_ms: int = GUARD_MS, arm_ms: int = ARM_MS,
+                 stopping_ms: int = STOPPING_MS, parent=None):
         super().__init__(parent, Qt.Tool)
         self.setObjectName("inboxPanel")
         self.setAttribute(Qt.WA_StyledBackground)
@@ -64,6 +67,7 @@ class InboxPanel(QWidget):
         self._item_key = self._session_key = None
         self._armed: str | None = None
         self._stopping: set[str] = set()
+        self._stopping_ms = stopping_ms
         self._arm_timer = QTimer(self)
         self._arm_timer.setSingleShot(True)
         self._arm_timer.setInterval(arm_ms)
@@ -161,6 +165,28 @@ class InboxPanel(QWidget):
             w.deleteLater()
         widgets.clear()
 
+    def _remember(self, page: QWidget, rows: list) -> tuple:
+        """Scroll value and focused button (card key, role) before a rebuild; focus is cleared so that
+        hiding the old cards does not walk focus (and the scroll area) through them."""
+        bar = page.parentWidget().parentWidget().verticalScrollBar()
+        fw = self.focusWidget()
+        card = next((c for c in rows if fw is not None and c.isAncestorOf(fw)), None)
+        role = next((r for r in _ROLES if card is not None and getattr(card, r, None) is fw), None)
+        if card is not None:
+            fw.clearFocus()
+        return bar, bar.value(), card.key if card is not None else None, role
+
+    @staticmethod
+    def _restore(state: tuple, rows: list) -> None:
+        bar, value, key, role = state
+        card = next((c for c in rows if role and c.key == key), None)
+        button = getattr(card, role, None) if card is not None else None
+        if button is not None and button.isEnabled():
+            button.setFocus(Qt.OtherFocusReason)
+        elif button is not None and hasattr(card, "refocus"):
+            card.refocus = role
+        bar.setValue(value)
+
     def set_items(self, items: list[InboxItem], now: float | None = None,
                   blocked_quiet_hours: float = BLOCKED_QUIET_HOURS) -> None:
         needs, updates = split(items, self._clock() if now is None else now, blocked_quiet_hours)
@@ -169,6 +195,7 @@ class InboxPanel(QWidget):
             return
         changed = self._item_key is None or key[:2] != self._item_key[:2]
         self._item_key = key
+        state = self._remember(self._inbox, self._item_rows)
         self._clear(self._inbox, self._item_rows)
         self._clear(self._inbox, self._extra)
         self._groups = [t for t, group in (("Needs you", needs), ("Updates", updates)) if group]
@@ -190,6 +217,7 @@ class InboxPanel(QWidget):
                     card.hold_buttons(self._guard_ms)
         self.empty.setVisible(not self._item_rows)
         self._update_tabs()
+        self._restore(state, self._item_rows)
 
     def rebuild(self) -> None:
         self._item_key = None
@@ -225,6 +253,7 @@ class InboxPanel(QWidget):
         if key == self._session_key:
             return
         self._session_key = key
+        state = self._remember(self._sessions, self._session_rows)
         self._clear(self._sessions, self._session_rows)
         live = {s.bg_id for s in sessions if s.bg_id}
         self._stopping &= live
@@ -239,6 +268,7 @@ class InboxPanel(QWidget):
             self._session_rows.append(card)
         self._no_sessions.setVisible(not sessions)
         self._update_tabs()
+        self._restore(state, self._session_rows)
 
     def _stop_pressed(self, bg_id: str) -> None:
         if bg_id in self._stopping:
@@ -247,10 +277,16 @@ class InboxPanel(QWidget):
             self._armed = None
             self._arm_timer.stop()
             self._stopping.add(bg_id)
+            QTimer.singleShot(self._stopping_ms, self, lambda: self._unstop(bg_id))
             self.stop_session.emit(bg_id)
         else:
             self._armed = bg_id
             self._arm_timer.start()
+        self._sync_stops()
+
+    def _unstop(self, bg_id: str) -> None:
+        """Still listed after the stopping window: let the owner try again."""
+        self._stopping.discard(bg_id)
         self._sync_stops()
 
     def _disarm(self) -> None:

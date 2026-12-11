@@ -2,11 +2,11 @@ import time
 
 from PySide6 import QtGui
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QTextLayout, QTextOption
 from PySide6.QtWidgets import QAbstractButton, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout
 
 from petorch.inbox import InboxItem
-from petorch.notify import display_path
+from petorch.notify import display_path, item_key
 from petorch.sessions import Session
 from petorch.ui import theme
 from petorch.ui.theme import COLORS, KIND_COLOR
@@ -21,13 +21,39 @@ def age_text(seconds: float) -> str:
     return "<1m" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h"
 
 
+def elide_lines(text: str, font: QFont, width: int, max_lines: int = 1) -> str:
+    """Wrap `text` to `width` (anywhere if a word is too long), keep `max_lines`, elide the last kept line."""
+    flat, width = " ".join(text.split()), max(1, width)
+    metrics = QFontMetrics(font)
+    if max_lines <= 1:
+        return metrics.elidedText(flat, Qt.ElideRight, width)
+    layout = QTextLayout(flat, font)
+    option = QTextOption()
+    option.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+    layout.setTextOption(option)
+    layout.beginLayout()
+    starts = []
+    while len(starts) <= max_lines:
+        line = layout.createLine()
+        if not line.isValid():
+            break
+        line.setLineWidth(width)
+        starts.append(line.textStart())
+    layout.endLayout()
+    if len(starts) <= max_lines:
+        return "\n".join(flat[a:b].strip() for a, b in zip(starts, starts[1:] + [len(flat)]))
+    kept = [flat[a:b].strip() for a, b in zip(starts[:max_lines - 1], starts[1:max_lines])]
+    return "\n".join(kept + [metrics.elidedText(flat[starts[max_lines - 1]:], Qt.ElideRight, width)])
+
+
 class Elided(QLabel):
-    """Plain-text single line, elided to its width; the full text goes to the tooltip when cut."""
+    """Plain text elided to its width on `max_lines` lines (wrapped first); the full text goes to the tooltip when cut."""
 
     def __init__(self, text: str = "", name: str = "", px: int = theme.BODY_PX,
-                 weight: QFont.Weight = QFont.Normal):
+                 weight: QFont.Weight = QFont.Normal, max_lines: int = 1):
         super().__init__()
         self._full = text
+        self._max_lines = max_lines
         self.setObjectName(name)
         self.setTextFormat(Qt.PlainText)
         self.setFont(theme.font(px, weight))
@@ -43,10 +69,10 @@ class Elided(QLabel):
         self._fit()
 
     def _fit(self) -> None:
-        flat = " ".join(self._full.split())
-        shown = self.fontMetrics().elidedText(flat, Qt.ElideRight, max(1, self.width()))
+        shown = elide_lines(self._full, self.font(), self.width(), self._max_lines)
         self.setText(shown)
-        self.setToolTip("" if shown == flat else QtGui.Qt.convertFromPlainText(self._full, Qt.WhiteSpaceNormal))
+        cut = "".join(shown.split()) != "".join(self._full.split())
+        self.setToolTip(QtGui.Qt.convertFromPlainText(self._full, Qt.WhiteSpaceNormal) if cut else "")
 
 
 def _small(text: str, name: str) -> QLabel:
@@ -111,7 +137,11 @@ def _two_lines(card: QFrame, stripe: QFrame | None, top: list, secondary: "Elide
     row1.setSpacing(8)
     row2.setSpacing(6)
     for w in top:
-        row1.addWidget(w, 1 if isinstance(w, Elided) else 0)
+        if isinstance(w, Elided):
+            w.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+            row1.addWidget(w, 1)
+        else:
+            row1.addWidget(w, 0, Qt.AlignTop)
     row2.addWidget(secondary, 1)
     for b in buttons:
         row2.addWidget(b)
@@ -174,7 +204,9 @@ class ItemCard(_Card):
         super().__init__(item.session_id)
         self._item = item
         self._done = False
-        self.title = Elided(item.title, "title", weight=QFont.DemiBold)
+        self.key = item_key(item)
+        self.refocus: str | None = None
+        self.title = Elided(item.title, "title", weight=QFont.DemiBold, max_lines=4 if item.kind in DECIDABLE else 1)
         self.age = _small(age_text(clock() - item.created_at), "age")
         self.secondary = Elided(" · ".join(x for x in (display_path(item.folder) if item.folder else "", item.detail)
                                            if x), "secondary", theme.SECONDARY_PX)
@@ -208,6 +240,10 @@ class ItemCard(_Card):
     def _release(self) -> None:
         if not self._done:
             self._set_buttons(True)
+            button = getattr(self, self.refocus or "", None)
+            if button:
+                button.setFocus(Qt.OtherFocusReason)
+        self.refocus = None
 
     def _decide(self, decision: str) -> None:
         self._done = True
@@ -231,6 +267,7 @@ class SessionCard(_Card):
 
     def __init__(self, s: Session, clock=time.time):
         super().__init__(s.session_id)
+        self.key = s.session_id
         self.bg_id = s.bg_id if s.kind == "background" else None
         self.status, tone = _STATUS.get(s.status, (s.status, "dim"))
         rgb = QColor(COLORS[tone])
@@ -257,4 +294,5 @@ class SessionCard(_Card):
         self.stop.setAccessibleName(f"{text}: {self.name.full()}")
         self.stop.setEnabled(not stopping)
         a = COLORS["attention"]
-        self.stop.setStyleSheet(f"QPushButton {{ color: {a}; border: 1px solid {a}; }}" if armed else "")
+        self.stop.setStyleSheet(f"QPushButton {{ color: {a}; border: 1px solid {a}; }}"
+                                f"QPushButton:focus {{ border: 1px solid {COLORS['text']}; }}" if armed else "")
