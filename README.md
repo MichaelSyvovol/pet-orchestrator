@@ -38,3 +38,7 @@ Sprite paths, port, hotkey, timings and the sleep window are in `%APPDATA%\pet-o
 - `telegram_inbound` (`false`): start the `orchestrator-tg` session with the pet.
 
 The `orchestrator-tg` session is off by default. It takes over the bot's polling from any other Claude session that polls it, so the tray's "Start Telegram chat" asks before it starts.
+
+Each Telegram alert that can be answered carries a one-time code (`ok #<id> <code>`, `skip #<id> <code>`, `cancel #<id> <code>`). A decision or cancel from Telegram needs that code (`petctl decide|cancel … --code`), and three wrong codes lock that id for Telegram. The code exists only in the alert text, so a model cannot approve anything without your reply.
+
+The chat and `orchestrator-tg` run in their own empty folder, `D:\work\.pet-orchestrator`, with Bash limited to `petctl`. Workers get an empty `PETORCH_TOKEN`, so their `petctl` cannot act as the owner.
