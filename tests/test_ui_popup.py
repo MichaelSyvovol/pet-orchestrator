@@ -119,3 +119,42 @@ def test_more_chip_and_close_emit(app):
     assert b.more_text() == "" and not b.more_button().isVisibleTo(b)
     b.hide_now()
     assert not b.isVisible() and closed == [1]
+
+
+def test_popup_shown_from_a_handler_stays(app):
+    b = _bubble(guard_ms=0)
+    closed = []
+    b.closed.connect(lambda: closed.append(1))
+    nxt = _item("approval", "Next", "s2", "r2")
+    b.open_session.connect(lambda sid: b.show_item(nxt, 0, 15, PET, AREA))
+    b.decided.connect(lambda rid, d: b.show_item(nxt, 0, 15, PET, AREA))
+    b.cancelled.connect(lambda rid: b.show_item(nxt, 0, 15, PET, AREA))
+    shows = (lambda: QTest.mouseClick(b, Qt.LeftButton, pos=b.body_rect().center()),
+             lambda: b.accept_button().click(),
+             lambda: b._cancel.click())
+    for first, act in zip((_item("finished", rid=None), _item(), _item("dispatched", rid="w1")), shows):
+        b.hide_now()
+        b.show_item(first, 0, 5, PET, AREA)
+        QTest.qWait(30)
+        act()
+        QTest.qWait(250)
+        assert b.isVisible() and b.current() == nxt and b.remaining_ms() > 0 and closed == []
+
+
+def test_hide_while_hovered_does_not_leave_the_next_popup_without_timer(app):
+    b = _bubble()
+    b.show_item(_item(), 0, 15, PET, AREA)
+    QApplication.sendEvent(b, QEnterEvent(QPointF(5, 5), QPointF(5, 5), QPointF(5, 5)))
+    b.hide_now()
+    b.show_item(_item("finished", rid=None), 0, 5, PET, AREA)
+    assert 4500 <= b.remaining_ms() <= 5000
+
+
+def test_show_message_resets_done(app):
+    b = _bubble(guard_ms=0)
+    b.show_item(_item(), 0, 15, PET, AREA)
+    QTest.qWait(10)
+    b.accept_button().click()
+    assert b._done
+    b.show_message(["Good morning"], False, PET, AREA)
+    assert not b._done

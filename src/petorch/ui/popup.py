@@ -210,7 +210,7 @@ QPushButton#chip:hover {{ background: #4a4a4a; }}
     def show_message(self, lines: list[str], sticky: bool, anchor: QRect, area: QRect,
                      timeout_s: float = 5.0) -> None:
         title, *rest = lines or [""]
-        self._item, self._message, self._sticky = None, True, sticky
+        self._item, self._message, self._sticky, self._done = None, True, sticky, False
         self._stripe = COLORS["failure"] if sticky else COLORS["info"]
         self._title.set_full(title)
         self._detail.set_full("\n".join(rest), wrap=True)
@@ -223,7 +223,7 @@ QPushButton#chip:hover {{ background: #4a4a4a; }}
     def hide_now(self) -> None:
         self._stop_all()
         self.hide()
-        self._item = None
+        self._item, self._hover = None, False
         self.setWindowOpacity(1.0)
 
     def current(self) -> InboxItem | None:
@@ -287,16 +287,16 @@ QPushButton#chip:hover {{ background: #4a4a4a; }}
             return
         self._done = True
         self._set_guarded(False)
+        self._fade_out()  # before the emit: a handler may show the next popup, which must survive
         self.decided.emit(self._item.request_id, decision)
-        self._fade_out()
 
     def _do_cancel(self) -> None:
         if self._done or not self._item:
             return
         self._done = True
         self._set_guarded(False)
-        self.cancelled.emit(self._item.request_id)
         self._fade_out()
+        self.cancelled.emit(self._item.request_id)
 
     def _do_check(self) -> None:
         if self._item:
@@ -377,9 +377,10 @@ QPushButton#chip:hover {{ background: #4a4a4a; }}
     def mousePressEvent(self, event) -> None:
         if event.button() != Qt.LeftButton or not self._body().contains(event.position()) or not self._clickable():
             return
-        if self._item:
-            self.open_session.emit(self._item.session_id)
+        item = self._item
         self._fade_out()
+        if item:
+            self.open_session.emit(item.session_id)
 
     # --- painting ---
 
