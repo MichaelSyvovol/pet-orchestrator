@@ -274,6 +274,43 @@ def test_digest_after_leaving_quiet_app(pet_app, monkeypatch):
     assert pet_app.popup.isVisible() and popup_title(pet_app.popup) == "Good morning"
 
 
+def test_no_popup_while_owner_idle(pet_app, monkeypatch):
+    monkeypatch.setattr(app_mod, "idle_seconds", lambda: 60.0)
+    _approval(pet_app)
+    pet_app._show_message(["Stopping w1…"])
+    assert not pet_app.popup.isVisible() and pet_app.pet.sprite._badge == 1
+
+
+def test_approval_from_idle_pops_when_owner_returns(pet_app, monkeypatch):
+    idle = [600.0]
+    monkeypatch.setattr(app_mod, "idle_seconds", lambda: idle[0])
+    _approval(pet_app)
+    assert not pet_app.popup.isVisible()
+    idle[0] = 1.0
+    pet_app._focus_tick()
+    assert pet_app.popup.current() is not None and pet_app.popup.current().kind == "approval"
+
+
+def test_idle_hides_popup_and_only_the_approval_returns(pet_app, monkeypatch):
+    idle = [0.0]
+    monkeypatch.setattr(app_mod, "idle_seconds", lambda: idle[0])
+    pet_app.table.apply_hook(HookEvent("StopFailure", "s1", "x", {}, time.time()))
+    pet_app.refresh()
+    assert pet_app.popup.current().kind == "failed"
+    idle[0] = 90.0
+    pet_app._focus_tick()
+    idle[0] = 0.0
+    pet_app._focus_tick()
+    assert not pet_app.popup.isVisible()
+    _approval(pet_app)
+    idle[0] = 90.0
+    pet_app._focus_tick()
+    assert not pet_app.popup.isVisible()
+    idle[0] = 0.0
+    pet_app._focus_tick()
+    assert pet_app.popup.current().kind == "approval"
+
+
 def test_tg_autostart_error_survives_quiet_app(pet_app, monkeypatch):
     monkeypatch.setattr(app_mod, "foreground_exe", lambda: "Code.exe")
     monkeypatch.setattr(app_mod, "tg_launch", lambda model, **kw: False)

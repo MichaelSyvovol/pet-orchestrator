@@ -64,6 +64,7 @@ STATUS_QUEUED = "Status question queued; it is sent when the session can take it
 NO_PAUSE = "Broker is not running; Pause is unavailable."
 NO_VOICE = "Could not start voice typing."
 COST_UNAVAILABLE = "Cost check unavailable"
+IDLE_GATE_S = 60
 chat_runner = popen_runner
 tg_launch = tg_launcher.launch
 dictate_send = voice.send_win_h
@@ -181,7 +182,7 @@ class PetApp:
         self.cost_window = CostWindow()
         self.history_window: HistoryWindow | None = None
         self.popup, self.queue, self.dismissals = SpeechBubble(), PopupQueue(), Dismissals()
-        self._quiet_app = False
+        self._gate_on = False
         self._visible: list[InboxItem] = []
         self._pending_msgs: list[tuple[list[str], bool]] = []
         self._msg_up: tuple[list[str], bool] | None = None
@@ -487,9 +488,13 @@ class PetApp:
         self._focus_tick()
 
     def _focus_tick(self) -> None:
-        """Leaving or entering a quiet app changes what may pop, without waiting for the next poll."""
-        if is_quiet_app(foreground_exe(), self.settings.quiet_apps) != self._quiet_app:
+        """Leaving or entering a quiet app, or going idle and coming back, changes what may pop."""
+        if self._gated() != self._gate_on:
             self.refresh()
+
+    def _gated(self) -> bool:
+        """Nothing new pops while a quiet app has the foreground or the owner is away from the keyboard."""
+        return is_quiet_app(foreground_exe(), self.settings.quiet_apps) or idle_seconds() >= IDLE_GATE_S
 
     def _digest_tick(self) -> None:
         if self._pruned_on != date.today():
@@ -619,16 +624,16 @@ class PetApp:
         if self._down:
             return
         self._visible = shown
-        self._quiet_app = is_quiet_app(foreground_exe(), self.settings.quiet_apps)
+        self._gate_on = self._gated()
         cur = self.popup.current()
-        if self.popup.isVisible() and (self._quiet_app or (cur is not None and not self.queue.is_live(cur, shown))):
-            if self._quiet_app:
+        if self.popup.isVisible() and (self._gate_on or (cur is not None and not self.queue.is_live(cur, shown))):
+            if self._gate_on:
                 if cur is not None and cur.kind in DECIDABLE:
-                    self.queue.unmark(cur)  # pops again after the owner leaves the quiet app
+                    self.queue.unmark(cur)  # pops again after the owner leaves the quiet app or comes back
                 self._requeue_msg()
             self.popup.hide_now()
             self._msg_up, cur = None, None
-        if self._quiet_app:
+        if self._gate_on:
             return
         item, more = self.queue.next(shown, False, self.quiet, cur)
         if item is not None and item.kind in DECIDABLE:

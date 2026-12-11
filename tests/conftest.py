@@ -151,6 +151,7 @@ def pet_app(app, tmp_path, monkeypatch):
     monkeypatch.setattr(app_mod, "chat_runner", runner)
     monkeypatch.setattr(app_mod, "tg_launch", lambda model, **kw: tg_launched.append((model, kw)) or True)
     monkeypatch.setattr(app_mod, "foreground_exe", lambda: "chrome.exe")
+    monkeypatch.setattr(app_mod, "idle_seconds", lambda: 0.0)
     a = app_mod.PetApp(app)
     a.dispatcher.root = tmp_path / "work"
     a.launched, a.runner, a.tg_launched, a.sent_texts, a.hotkeys = launched, runner, tg_launched, sent_texts, hotkeys
