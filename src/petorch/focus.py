@@ -2,7 +2,9 @@ import ctypes
 import logging
 import re
 import subprocess
+from collections.abc import Iterable
 from ctypes import wintypes
+from pathlib import PureWindowsPath
 from typing import Callable, Literal
 
 from petorch.sessions import Session
@@ -109,6 +111,32 @@ def window_rect(pid: int) -> tuple[int, int, int, int] | None:
         return None if owner is None else _rect(wins[owner])
     except Exception as e:
         log.warning("window_rect(%s) failed: %r", pid, e)
+        return None
+
+
+def is_quiet_app(exe: str | None, quiet_apps: Iterable[str]) -> bool:
+    return bool(exe) and exe.lower() in {a.lower() for a in quiet_apps}
+
+
+def foreground_exe() -> str | None:
+    """Base name of the foreground window's process, or None on any failure."""
+    try:
+        u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+        k32.OpenProcess.restype = wintypes.HANDLE
+        pid = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(u32.GetForegroundWindow(), ctypes.byref(pid))
+        h = k32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return None
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            n = wintypes.DWORD(1024)
+            if not k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+                return None
+            return PureWindowsPath(buf.value).name or None
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
         return None
 
 
