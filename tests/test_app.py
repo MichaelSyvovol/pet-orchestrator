@@ -477,7 +477,7 @@ def test_choosing_a_bundled_pet_saves_only_the_pet_key(pet_app, tmp_path):
     _custom_pet(pet_app, tmp_path)
     before = _raw(pet_app)
     acts = _pet_actions(pet_app)
-    assert list(acts) == ["Pip", "Rivet", CUSTOM] and acts[CUSTOM].isChecked() and acts[CUSTOM].isEnabled()
+    assert list(acts) == ["Rotor", "Pip", "Rivet", CUSTOM] and acts[CUSTOM].isChecked() and acts[CUSTOM].isEnabled()
     acts["Pip"].trigger()
     assert _raw(pet_app) == {**before, "pet": "pineapple"}
     assert pet_app.settings.pet == "pineapple" and pet_app.settings.pet_meta == pets.paths("pineapple")[0]
@@ -497,9 +497,23 @@ def test_custom_entry_restores_config_paths(pet_app, tmp_path):
     assert _pet_actions(pet_app)[CUSTOM].isChecked()
 
 
+def test_size_menu_saves_scale_and_keeps_bottom_centre(pet_app):
+    acts = {a.text(): a for a in pet_app.tray.size_menu.actions()}
+    assert list(acts) == ["100%", "125%", "150%", "175%", "200%"] and acts["100%"].isChecked()
+    pet_app.pet.move(300, 400)
+    old = pet_app.pet.geometry()
+    acts["200%"].trigger()
+    new = pet_app.pet.geometry()
+    assert pet_app.settings.scale == 1.0 and _raw(pet_app)["scale"] == 1.0
+    assert pet_app.pet.sprite.size().toTuple() == (192, 208)
+    assert new.y() + new.height() == old.y() + old.height() and abs(new.center().x() - old.center().x()) <= 1
+    assert _raw(pet_app)["window_pos"] == [new.x(), new.y()]
+    assert [a.text() for a in pet_app.tray.size_menu.actions() if a.isChecked()] == ["200%"]
+
+
 def test_custom_entry_hidden_without_custom_paths(pet_app):
     pet_app.config_path.write_text(json.dumps({"port": 0}), "utf-8")
-    assert list(_pet_actions(pet_app)) == ["Pip", "Rivet"]
+    assert list(_pet_actions(pet_app)) == ["Rotor", "Pip", "Rivet"]
     robot = pets.paths("robot")
     pet_app.config_path.write_text(json.dumps({"pet_meta": str(robot[0]), "pet_sheet": str(robot[1])}), "utf-8")
     assert CUSTOM not in _pet_actions(pet_app)
