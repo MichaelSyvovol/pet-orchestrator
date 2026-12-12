@@ -32,6 +32,11 @@ class SpriteView(QWidget):
         self._resize()
         self._refresh()
 
+    def set_scale(self, scale: float) -> None:
+        self._scale = scale
+        self._resize()
+        self._refresh()
+
     def set_state(self, state: str) -> None:
         if state != self._state:
             self._state, self._frame = state, 0
@@ -87,7 +92,7 @@ class SpriteView(QWidget):
         if sheet.isNull():
             return None
         x, y, w, h = frame_rect(atlas, row, index % row.frames)
-        return sheet.copy(QRect(x, y, w, h)).scaled(self.size())
+        return sheet.copy(QRect(x, y, w, h)).scaled(self.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
 
     def _refresh(self) -> None:
         self._pm = self._pixmap()

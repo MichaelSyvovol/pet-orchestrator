@@ -214,6 +214,8 @@ class PetApp:
         self.tray.pause_action.toggled.connect(self._set_paused)
         self.tray.tg_action.triggered.connect(self._ask_telegram)
         self.tray.pet_chosen.connect(self._choose_pet)
+        self.tray.set_size(s.scale)
+        self.tray.size_chosen.connect(self._choose_size)
         self._refresh_pet_menu()
         self.tray.show()
         self.errors.extend(atlas_errors)
@@ -722,6 +724,20 @@ class PetApp:
         self.pet.adjustSize()
         self._refresh_pet_menu()
         self.refresh()
+
+    def _choose_size(self, scale: float) -> None:
+        if not save_setting(self.config_path, "scale", scale):
+            self._show_message(["Could not save the pet size"], sticky=True)
+            self.tray.set_size(self.settings.scale)
+            return
+        self.settings = replace(self.settings, scale=scale)
+        old = self.pet.geometry()
+        self.pet.sprite.set_scale(scale)
+        self.pet.adjustSize()
+        # Grow and shrink around the bottom centre, so a pet sitting on the taskbar stays on it.
+        self.pet.move(old.center().x() - self.pet.width() // 2, old.y() + old.height() - self.pet.height())
+        self._moved(self.pet.pos())
+        self.tray.set_size(scale)
 
     def open_inbox(self) -> None:
         self.pet.show()
