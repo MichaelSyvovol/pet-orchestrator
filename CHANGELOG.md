@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/MichaelSyvovol/pet-orchestrator/compare/v0.1.0...v0.2.0) (2026-12-12)
+
+
+### Features
+
+* add Rotor, a drone pet, and a pet size menu ([#8](https://github.com/MichaelSyvovol/pet-orchestrator/issues/8)) ([a2e55c0](https://github.com/MichaelSyvovol/pet-orchestrator/commit/a2e55c004b4a3830125332bc3a3e289a4fa6d1bf))
+
 ## [0.1.0](https://github.com/MichaelSyvovol/pet-orchestrator/compare/v0.1.0...v0.1.0) (2026-12-12)
 
 
