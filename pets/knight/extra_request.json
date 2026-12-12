@@ -1,0 +1,36 @@
+{
+  "atlas": {
+    "columns": 8,
+    "rows": 4,
+    "cell_width": 192,
+    "cell_height": 208,
+    "width": 1536,
+    "height": 832
+  },
+  "rows": [
+    {
+      "state": "raise-left-paw",
+      "row": 0,
+      "frames": 6,
+      "purpose": "raises the gauntlet on the viewer's left and holds it up, palm out"
+    },
+    {
+      "state": "raise-right-paw",
+      "row": 1,
+      "frames": 6,
+      "purpose": "horizontal mirror of raise-left-paw"
+    },
+    {
+      "state": "sleep",
+      "row": 2,
+      "frames": 6,
+      "purpose": "eyes closed, slow breathing loop: sits on the ground leaning back, helmet tipped, eyes shut in every frame"
+    },
+    {
+      "state": "celebrate",
+      "row": 3,
+      "frames": 8,
+      "purpose": "joyful jump with both arms up and plume flying, lands and bounces; no confetti"
+    }
+  ]
+}

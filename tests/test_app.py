@@ -477,7 +477,7 @@ def test_choosing_a_bundled_pet_saves_only_the_pet_key(pet_app, tmp_path):
     _custom_pet(pet_app, tmp_path)
     before = _raw(pet_app)
     acts = _pet_actions(pet_app)
-    assert list(acts) == ["Whisk", "Rotor", "Pip", "Rivet", CUSTOM] and acts[CUSTOM].isChecked() and acts[CUSTOM].isEnabled()
+    assert list(acts) == ["Whisk", "Rotor", "Sir Bit", "Pip", "Rivet", CUSTOM] and acts[CUSTOM].isChecked() and acts[CUSTOM].isEnabled()
     acts["Pip"].trigger()
     assert _raw(pet_app) == {**before, "pet": "pineapple"}
     assert pet_app.settings.pet == "pineapple" and pet_app.settings.pet_meta == pets.paths("pineapple")[0]
@@ -513,7 +513,7 @@ def test_size_menu_saves_scale_and_keeps_bottom_centre(pet_app):
 
 def test_custom_entry_hidden_without_custom_paths(pet_app):
     pet_app.config_path.write_text(json.dumps({"port": 0}), "utf-8")
-    assert list(_pet_actions(pet_app)) == ["Whisk", "Rotor", "Pip", "Rivet"]
+    assert list(_pet_actions(pet_app)) == ["Whisk", "Rotor", "Sir Bit", "Pip", "Rivet"]
     robot = pets.paths("robot")
     pet_app.config_path.write_text(json.dumps({"pet_meta": str(robot[0]), "pet_sheet": str(robot[1])}), "utf-8")
     assert CUSTOM not in _pet_actions(pet_app)

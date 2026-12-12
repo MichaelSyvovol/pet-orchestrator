@@ -1,0 +1,89 @@
+{
+  "pet_id": "knight",
+  "display_name": "Sir Bit",
+  "description": "A friendly pixel-art knight in a steel bucket helmet with a red plume and a blue tabard.",
+  "atlas": {
+    "columns": 8,
+    "rows": 11,
+    "cell_width": 192,
+    "cell_height": 208,
+    "width": 1536,
+    "height": 2288
+  },
+  "rows": [
+    {
+      "state": "idle",
+      "row": 0,
+      "frames": 6,
+      "purpose": "stands with slow breathing, plume swaying a little and an occasional blink behind the visor"
+    },
+    {
+      "state": "running-right",
+      "row": 1,
+      "frames": 8,
+      "purpose": "marches toward screen-right with clanking steps, arms swinging, plume bouncing"
+    },
+    {
+      "state": "running-left",
+      "row": 2,
+      "frames": 8,
+      "purpose": "horizontal mirror of the extracted running-right row"
+    },
+    {
+      "state": "waving",
+      "row": 3,
+      "frames": 4,
+      "purpose": "raises one gauntlet and waves hello, then lowers it"
+    },
+    {
+      "state": "jumping",
+      "row": 4,
+      "frames": 5,
+      "purpose": "crouches, jumps up with arms raised, peaks, lands and settles"
+    },
+    {
+      "state": "failed",
+      "row": 5,
+      "frames": 8,
+      "purpose": "armour slumps, knight sits down heavily with helmet tipped forward, eyes shut and plume drooping"
+    },
+    {
+      "state": "waiting",
+      "row": 6,
+      "frames": 6,
+      "purpose": "looks up at the viewer, taps one boot, hands on belt, head tilts"
+    },
+    {
+      "state": "running",
+      "row": 7,
+      "frames": 6,
+      "purpose": "busy working: studies a small blank unrolled scroll held in both gauntlets and nods; stays in place"
+    },
+    {
+      "state": "review",
+      "row": 8,
+      "frames": 6,
+      "purpose": "lifts one gauntlet to the helmet chin, leans in and peers with narrowed eyes, slight head tilt"
+    },
+    {
+      "state": "look-row-9",
+      "row": 9,
+      "frames": 8,
+      "purpose": "gaze directions 000, 022.5, 045, 067.5, 090, 112.5, 135, 157.5 clockwise from up; body stays still"
+    },
+    {
+      "state": "look-row-10",
+      "row": 10,
+      "frames": 8,
+      "purpose": "gaze directions 180, 202.5, 225, 247.5, 270, 292.5, 315, 337.5 clockwise from up; body stays still"
+    }
+  ],
+  "chroma_key": {
+    "hex": "#FF00FF",
+    "rgb": [
+      255,
+      0,
+      255
+    ]
+  }
+}
