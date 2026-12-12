@@ -5,8 +5,7 @@
     ".": {
       "package-name": "pet-orchestrator",
       "extra-files": [],
-      "include-component-in-tag": false,
-      "release-as": "0.1.0"
+      "include-component-in-tag": false
     }
   }
 }
