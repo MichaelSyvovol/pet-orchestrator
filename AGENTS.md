@@ -28,3 +28,10 @@ Windows PySide6 desktop pet that shows and steers local Claude Code sessions.
 - Messaging tokens (`messaging_socket`, `messaging_token`) live in memory only: never written to disk, history or logs.
 - The broker's orchestrator and Telegram role tokens are generated at start, kept in memory and passed only as arguments to the chat session and the `orchestrator-tg` launcher, which put them in that child's `PETORCH_TOKEN`. Never put them in `os.environ`, logs, history or the UI. The orchestrator role can never decide approvals or over-cap cards; only the owner can resume from Pause.
 - Agent-facing docs are in English.
+
+## Versioning
+
+- PR titles are Conventional Commits (`feat:`, `fix:`, `feat!:`); PRs are squash-merged, so the title becomes the commit release-please reads.
+- Never edit version fields, released `CHANGELOG.md` sections or release tags by hand; release-please writes them.
+- Releases go through the `release-steward:release` skill; the owner merges the release PR.
+- Scheme and reasons: `docs/adr/0001-versioning-scheme.md`.

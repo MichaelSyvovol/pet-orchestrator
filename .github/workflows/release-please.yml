@@ -1,0 +1,31 @@
+name: release-please
+on:
+  push:
+    branches: [main]
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python .release-steward/audit.py
+  release-please:
+    needs: audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: googleapis/release-please-action@v5
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          # A PAT lets the release PR trigger CI; GITHUB_TOKEN events start no workflows. Falls back when unset.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}

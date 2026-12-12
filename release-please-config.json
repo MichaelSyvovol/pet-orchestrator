@@ -1,0 +1,12 @@
+{
+  "release-type": "python",
+  "bump-minor-pre-major": true,
+  "packages": {
+    ".": {
+      "package-name": "pet-orchestrator",
+      "extra-files": [],
+      "include-component-in-tag": false,
+      "release-as": "0.1.0"
+    }
+  }
+}
