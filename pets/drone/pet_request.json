@@ -1,0 +1,112 @@
+{
+  "pet_id": "drone",
+  "display_name": "Rotor",
+  "description": "A friendly graphite quadcopter with a teal camera lens, amber status light, and orange prop guards.",
+  "atlas": {
+    "columns": 8,
+    "rows": 11,
+    "cell_width": 192,
+    "cell_height": 208,
+    "width": 1536,
+    "height": 2288
+  },
+  "rows": [
+    {
+      "state": "idle",
+      "row": 0,
+      "frames": 6,
+      "purpose": "hovers in place with a 2–4 px bob and prop blades at a new angle each frame"
+    },
+    {
+      "state": "running-right",
+      "row": 1,
+      "frames": 8,
+      "purpose": "banks about 15 degrees toward screen-right with the lens leading and props spinning"
+    },
+    {
+      "state": "running-left",
+      "row": 2,
+      "frames": 8,
+      "purpose": "horizontal mirror of the extracted running-right row"
+    },
+    {
+      "state": "waving",
+      "row": 3,
+      "frames": 4,
+      "purpose": "friendly wing-wag greeting: rolls left, levels, rolls right, levels"
+    },
+    {
+      "state": "jumping",
+      "row": 4,
+      "frames": 5,
+      "purpose": "dips, climbs quickly, peaks, drops back and settles"
+    },
+    {
+      "state": "failed",
+      "row": 5,
+      "frames": 8,
+      "purpose": "props stop; drone sinks and lands tilted on one skid with a dark-grey lens and one sagging arm"
+    },
+    {
+      "state": "waiting",
+      "row": 6,
+      "frames": 6,
+      "purpose": "hovers closer, gimbal tilts lens up at viewer, amber light blinks and drone nods forward"
+    },
+    {
+      "state": "running",
+      "row": 7,
+      "frames": 6,
+      "purpose": "steady working hover with gimbal scanning left and right and tiny strafes only"
+    },
+    {
+      "state": "review",
+      "row": 8,
+      "frames": 6,
+      "purpose": "hovers, gimbal tilts down to inspect, slight yaw and narrowed lens ring"
+    },
+    {
+      "state": "look-row-9",
+      "row": 9,
+      "frames": 8,
+      "purpose": "gimbal gaze directions 000, 022.5, 045, 067.5, 090, 112.5, 135, 157.5 clockwise from up; body stays level",
+      "directions": [
+        "000",
+        "022.5",
+        "045",
+        "067.5",
+        "090",
+        "112.5",
+        "135",
+        "157.5"
+      ]
+    },
+    {
+      "state": "look-row-10",
+      "row": 10,
+      "frames": 8,
+      "purpose": "gimbal gaze directions 180, 202.5, 225, 247.5, 270, 292.5, 315, 337.5 clockwise from up; body stays level",
+      "directions": [
+        "180",
+        "202.5",
+        "225",
+        "247.5",
+        "270",
+        "292.5",
+        "315",
+        "337.5"
+      ]
+    }
+  ],
+  "chroma_key": {
+    "hex": "#FF00FF",
+    "rgb": [
+      255,
+      0,
+      255
+    ],
+    "name": "magenta",
+    "selection": "fallback"
+  },
+  "pet_notes": "Rotor is an original, friendly quadcopter with a compact rounded graphite-and-charcoal body, four symmetric X arms, safety-orange ducted prop guards with solid two-blade props, a teal camera lens with a white highlight on a small gimbal, one centered amber top light, and two light-grey skids. It carries no payload and has no text or markings."
+}

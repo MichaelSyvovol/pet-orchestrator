@@ -3,6 +3,7 @@
 A desktop pet that shows and steers local Claude Code sessions.
 
 <p>
+  <img src="pets/drone/preview.png" alt="Rotor, the drone pet" height="160">
   <img src="pets/robot/preview.png" alt="Rivet, the robot pet" height="160">
   <img src="pets/pineapple/preview.png" alt="Pip, the pineapple pet" height="160">
 </p>
@@ -12,7 +13,7 @@ A desktop pet that shows and steers local Claude Code sessions.
 - Start background workers from the orchestrator chat, with a worker cap and a daily cost warning.
 - Stays out of the way: no popups while you type in an editor or terminal, or while you are away.
 
-Windows only (PySide6 and Win32). MIT licensed. Rivet and Pip are original art made with the bundled `skills/make-pet` skill.
+Windows only (PySide6 and Win32). MIT licensed. Rivet (robot), Pip (pineapple) and Rotor (drone) are original art made with the bundled `skills/make-pet` skill.
 
 ## Popups and quiet apps
 
@@ -22,13 +23,13 @@ The pet does not pop while a quiet app has the foreground, so it never covers yo
 
 - `quiet_apps`: exe names, case-insensitive. Defaults: `Code.exe`, `Code - Insiders.exe`, `WindowsTerminal.exe`, `OpenConsole.exe`, `conhost.exe`, `cmd.exe`, `powershell.exe`, `pwsh.exe`, `ConEmu.exe`, `ConEmu64.exe`, `Cmder.exe`, `wezterm-gui.exe`, `alacritty.exe`.
 - `blocked_quiet_hours` (`2`): a session blocked for longer than this leaves "Needs you" and never pops; it stays in Sessions. The time counts from when the pet first saw the session blocked, and survives a pet restart.
-- `pet` (unset): the id of a bundled pet (`robot`, `pineapple`). When set, it wins over the path keys below.
+- `pet` (unset): the id of a bundled pet (`robot`, `pineapple`, `drone`). When set, it wins over the path keys below.
 
 The Inbox window (click the pet) has two views, Inbox and Sessions. Inbox groups cards into "Needs you" and "Updates"; an `✕` dismisses a card until it changes. Sessions lists every session with its status; background sessions have a two-press `Stop`.
 
 ## Pets
 
-Bundled pets live in `pets/<id>/` (`robot`, the default, and `pineapple`). Each folder holds `pet_request.json`, `extra_request.json`, `spritesheet-extended.png`, `spritesheet-extra.png` and a `preview.png`. The tray menu **Pet** lists the bundled pets by name, **Rivet** (robot) and **Pip** (pineapple); a choice is saved as the `pet` key in `config.json`. A pet that is not bundled is set by path in `config.json` (`pet_meta`, `pet_sheet`, and optionally `extra_meta`, `extra_sheet`); the menu then also shows **Custom (from config)**, which switches back to it.
+Bundled pets live in `pets/<id>/` (`robot`, the default, `pineapple`, and `drone`). Each folder holds `pet_request.json`, `extra_request.json`, `spritesheet-extended.png`, `spritesheet-extra.png` and a `preview.png`. The tray menu **Pet** lists the bundled pets by name, **Rivet** (robot), **Pip** (pineapple) and **Rotor** (drone); a choice is saved as the `pet` key in `config.json`. A pet that is not bundled is set by path in `config.json` (`pet_meta`, `pet_sheet`, and optionally `extra_meta`, `extra_sheet`); the menu then also shows **Custom (from config)**, which switches back to it.
 
 To make a new pet, use the `skills/make-pet` skill (Claude Code or Codex). It writes the brief, has Codex generate the sprite rows, then cuts, assembles and validates the atlases with PySide6 only, and packages them as `pets/<id>/`. Check any atlas with `.venv\Scripts\python skills\make-pet\scripts\validate.py pet_request.json spritesheet-extended.png`. `tools\render_ui.py OUTDIR` renders the popup and Inbox cases to PNGs for a visual check.
 
