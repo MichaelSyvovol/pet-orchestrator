@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-Windows PySide6 desktop pet that shows and steers local Claude Code sessions. Private repo.
+Windows PySide6 desktop pet that shows and steers local Claude Code sessions.
 
 ## Setup, run, test
 

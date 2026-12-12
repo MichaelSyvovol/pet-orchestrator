@@ -2,6 +2,18 @@
 
 A desktop pet that shows and steers local Claude Code sessions.
 
+<p>
+  <img src="pets/robot/preview.png" alt="Rivet, the robot pet" height="160">
+  <img src="pets/pineapple/preview.png" alt="Pip, the pineapple pet" height="160">
+</p>
+
+- See every local Claude Code session at a glance: the pet's pose shows whether work is running, waiting on you or done.
+- Answer permission prompts from a speech bubble, the Inbox or Telegram, with a one-time code so no model can approve on its own.
+- Start background workers from the orchestrator chat, with a worker cap and a daily cost warning.
+- Stays out of the way: no popups while you type in an editor or terminal, or while you are away.
+
+Windows only (PySide6 and Win32). MIT licensed. Rivet and Pip are original art made with the bundled `skills/make-pet` skill.
+
 ## Popups and quiet apps
 
 The pet speaks through a small speech bubble next to it, one item at a time. Approvals and over-cap cards carry `Accept` and `Skip` (guarded for 400 ms against mis-clicks) and stay 15 s; other items stay 5 s and open the session when clicked. When a command or over-cap task is too long to show whole in the bubble, `Accept` gives way to `Review`, which opens the Inbox, where the card shows the full text. Hovering pauses the timer. A closed or timed-out popup stays in the Inbox and the badge until it is resolved or dismissed. Errors stay until you close them.
