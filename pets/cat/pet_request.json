@@ -1,0 +1,89 @@
+{
+  "pet_id": "cat",
+  "display_name": "Whisk",
+  "description": "A friendly ginger tabby cat with amber-green eyes and cream paws.",
+  "atlas": {
+    "columns": 8,
+    "rows": 11,
+    "cell_width": 192,
+    "cell_height": 208,
+    "width": 1536,
+    "height": 2288
+  },
+  "rows": [
+    {
+      "state": "idle",
+      "row": 0,
+      "frames": 6,
+      "purpose": "sits calmly with slow breathing, an occasional blink and a gentle tail swish"
+    },
+    {
+      "state": "running-right",
+      "row": 1,
+      "frames": 8,
+      "purpose": "trots toward screen-right on all four paws, head and tail leading and trailing"
+    },
+    {
+      "state": "running-left",
+      "row": 2,
+      "frames": 8,
+      "purpose": "horizontal mirror of the extracted running-right row"
+    },
+    {
+      "state": "waving",
+      "row": 3,
+      "frames": 4,
+      "purpose": "sits and lifts one front paw to wave hello, then lowers it"
+    },
+    {
+      "state": "jumping",
+      "row": 4,
+      "frames": 5,
+      "purpose": "crouches, springs up with all paws tucked, peaks, lands and settles"
+    },
+    {
+      "state": "failed",
+      "row": 5,
+      "frames": 8,
+      "purpose": "ears flatten, body sinks and flops down on its side with eyes shut and tail limp"
+    },
+    {
+      "state": "waiting",
+      "row": 6,
+      "frames": 6,
+      "purpose": "sits up tall, looks up at the viewer with wide eyes, head tilts and tail tip twitches"
+    },
+    {
+      "state": "running",
+      "row": 7,
+      "frames": 6,
+      "purpose": "busy working: front paws pat quickly in front of it as if typing, tail flicking, stays in place"
+    },
+    {
+      "state": "review",
+      "row": 8,
+      "frames": 6,
+      "purpose": "leans forward and peers down closely with narrowed eyes, one paw lifted, slight head tilt"
+    },
+    {
+      "state": "look-row-9",
+      "row": 9,
+      "frames": 8,
+      "purpose": "gaze directions 000, 022.5, 045, 067.5, 090, 112.5, 135, 157.5 clockwise from up; body stays still"
+    },
+    {
+      "state": "look-row-10",
+      "row": 10,
+      "frames": 8,
+      "purpose": "gaze directions 180, 202.5, 225, 247.5, 270, 292.5, 315, 337.5 clockwise from up; body stays still"
+    }
+  ],
+  "chroma_key": {
+    "hex": "#FF00FF",
+    "rgb": [
+      255,
+      0,
+      255
+    ]
+  }
+}

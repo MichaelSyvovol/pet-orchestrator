@@ -17,10 +17,10 @@ FILES = ["pet_request.json", "extra_request.json", "spritesheet-extended.png", "
 
 
 def test_all_bundled_pets_are_listed():
-    assert pets.bundled() == ["drone", "pineapple", "robot"]
+    assert pets.bundled() == ["cat", "drone", "pineapple", "robot"]
 
 
-@pytest.mark.parametrize("pet_id", ["drone", "pineapple", "robot"])
+@pytest.mark.parametrize("pet_id", ["cat", "drone", "pineapple", "robot"])
 def test_bundled_pet_is_complete_and_valid(pet_id):
     assert all((pets.PETS_DIR / pet_id / f).is_file() for f in FILES)
     meta, sheet, extra_meta, extra_sheet = pets.paths(pet_id)
@@ -30,7 +30,7 @@ def test_bundled_pet_is_complete_and_valid(pet_id):
     assert validate.check(extra_meta, extra_sheet) == []
 
 
-@pytest.mark.parametrize("pet_id", ["drone", "pineapple", "robot"])
+@pytest.mark.parametrize("pet_id", ["cat", "drone", "pineapple", "robot"])
 def test_request_has_no_private_paths(pet_id):
     for name in ("pet_request.json", "extra_request.json"):
         text = (pets.PETS_DIR / pet_id / name).read_text("utf-8")
@@ -54,12 +54,12 @@ def test_no_private_reference_in_tracked_files():
 
 
 def test_sleep_purpose_asks_for_no_drawn_letters():
-    purposes = [r["purpose"] for pid in ("drone", "pineapple", "robot")
+    purposes = [r["purpose"] for pid in ("cat", "drone", "pineapple", "robot")
                 for r in json.loads((pets.PETS_DIR / pid / "extra_request.json").read_text("utf-8"))["rows"]
                 if r["state"] == "sleep"]
     purposes += [line for line in (ROOT / "skills" / "make-pet" / "SKILL.md").read_text("utf-8").splitlines()
                  if '"state": "sleep"' in line]
-    assert len(purposes) == 4
+    assert len(purposes) == 5
     assert all("eyes closed, slow breathing" in p and "zz" not in p.lower() for p in purposes)
 
 
