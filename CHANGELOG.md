@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/MichaelSyvovol/pet-orchestrator/compare/v0.2.0...v0.3.0) (2026-12-15)
+
+
+### Features
+
+* add Sir Bit, a pixel knight pet ([#11](https://github.com/MichaelSyvovol/pet-orchestrator/issues/11)) ([c677c2c](https://github.com/MichaelSyvovol/pet-orchestrator/commit/c677c2cf8c7870219b3374a16a097ab9ec1ab852))
+* add Whisk, a tabby cat pet ([#10](https://github.com/MichaelSyvovol/pet-orchestrator/issues/10)) ([bfa7260](https://github.com/MichaelSyvovol/pet-orchestrator/commit/bfa72600594a80216103e29f26f4fec1fb0a7033))
+
 ## [0.2.0](https://github.com/MichaelSyvovol/pet-orchestrator/compare/v0.1.0...v0.2.0) (2026-12-12)
 
 
