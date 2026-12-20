@@ -1,5 +1,7 @@
 # Pet Orchestrator
 
+![Pet Orchestrator banner](assets/github-social-preview.jpg)
+
 A desktop pet that shows and steers local Claude Code sessions.
 
 <p>
