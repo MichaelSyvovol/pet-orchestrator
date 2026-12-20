@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/MichaelSyvovol/pet-orchestrator/compare/v0.3.0...v0.3.1) (2026-12-20)
+
+
+### Documentation
+
+* add README banner ([#13](https://github.com/MichaelSyvovol/pet-orchestrator/issues/13)) ([9c2fa6e](https://github.com/MichaelSyvovol/pet-orchestrator/commit/9c2fa6e61fd6d2999d77b7bbab6cc8bc4abcd186))
+
 ## [0.3.0](https://github.com/MichaelSyvovol/pet-orchestrator/compare/v0.2.0...v0.3.0) (2026-12-15)
 
 
