@@ -1,0 +1,36 @@
+{
+  "atlas": {
+    "columns": 8,
+    "rows": 4,
+    "cell_width": 192,
+    "cell_height": 208,
+    "width": 1536,
+    "height": 832
+  },
+  "rows": [
+    {
+      "state": "raise-left-paw",
+      "row": 0,
+      "frames": 6,
+      "purpose": "raises the spear arm on the viewer's left and holds it up; reuses the waving frames"
+    },
+    {
+      "state": "raise-right-paw",
+      "row": 1,
+      "frames": 6,
+      "purpose": "raises the shield arm on the viewer's right, then lowers it; not a mirror"
+    },
+    {
+      "state": "sleep",
+      "row": 2,
+      "frames": 6,
+      "purpose": "eyes closed, slow breathing loop standing with the head bowed; reuses the closed-eye frames of the failed row"
+    },
+    {
+      "state": "celebrate",
+      "row": 3,
+      "frames": 5,
+      "purpose": "joyful jump with spear and shield raised, lands and settles; no confetti"
+    }
+  ]
+}

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from petorch import pets
-from petorch.atlas import load_atlas
+from petorch.atlas import FALLBACKS, AnimationSet, load_atlas
 
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "skills" / "make-pet" / "scripts"))
@@ -17,10 +17,10 @@ FILES = ["pet_request.json", "extra_request.json", "spritesheet-extended.png", "
 
 
 def test_all_bundled_pets_are_listed():
-    assert pets.bundled() == ["cat", "drone", "knight", "pineapple", "robot", "runa"]
+    assert pets.bundled() == ["cat", "drone", "knight", "pineapple", "robot", "runa", "skadi"]
 
 
-@pytest.mark.parametrize("pet_id", ["cat", "drone", "knight", "pineapple", "robot", "runa"])
+@pytest.mark.parametrize("pet_id", ["cat", "drone", "knight", "pineapple", "robot", "runa", "skadi"])
 def test_bundled_pet_is_complete_and_valid(pet_id):
     assert all((pets.PETS_DIR / pet_id / f).is_file() for f in FILES)
     meta, sheet, extra_meta, extra_sheet = pets.paths(pet_id)
@@ -30,7 +30,16 @@ def test_bundled_pet_is_complete_and_valid(pet_id):
     assert validate.check(extra_meta, extra_sheet) == []
 
 
-@pytest.mark.parametrize("pet_id", ["cat", "drone", "knight", "pineapple", "robot", "runa"])
+@pytest.mark.parametrize("pet_id, frames", [("runa", (6, 6, 6, 8)), ("skadi", (6, 6, 6, 5))])
+def test_extra_states_never_fall_back(pet_id, frames):
+    meta, sheet, extra_meta, extra_sheet = pets.paths(pet_id)
+    anim = AnimationSet(load_atlas(meta, sheet), load_atlas(extra_meta, extra_sheet))
+    for state, count in zip(FALLBACKS, frames, strict=True):
+        atlas, row = anim.resolve(state)
+        assert atlas is anim.extra and (row.state, row.frames) == (state, count)
+
+
+@pytest.mark.parametrize("pet_id", ["cat", "drone", "knight", "pineapple", "robot", "runa", "skadi"])
 def test_request_has_no_private_paths(pet_id):
     for name in ("pet_request.json", "extra_request.json"):
         text = (pets.PETS_DIR / pet_id / name).read_text("utf-8")
@@ -54,12 +63,12 @@ def test_no_private_reference_in_tracked_files():
 
 
 def test_sleep_purpose_asks_for_no_drawn_letters():
-    purposes = [r["purpose"] for pid in ("cat", "drone", "knight", "pineapple", "robot", "runa")
+    purposes = [r["purpose"] for pid in ("cat", "drone", "knight", "pineapple", "robot", "runa", "skadi")
                 for r in json.loads((pets.PETS_DIR / pid / "extra_request.json").read_text("utf-8"))["rows"]
                 if r["state"] == "sleep"]
     purposes += [line for line in (ROOT / "skills" / "make-pet" / "SKILL.md").read_text("utf-8").splitlines()
                  if '"state": "sleep"' in line]
-    assert len(purposes) == 7
+    assert len(purposes) == 8
     assert all("eyes closed, slow breathing" in p and "zz" not in p.lower() for p in purposes)
 
 
